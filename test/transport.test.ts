@@ -395,11 +395,11 @@ describe("errors", () => {
 		const controller = new AbortController();
 		const { api, calls } = mock(() => {
 			controller.abort(); // lands before the backoff starts
-			return json(503, { status: "error", code: "UPLOAD_BUSY" });
+			return json(503, { status: "error", code: "DATABASE_UNAVAILABLE" });
 		});
 		const started = performance.now();
 		await assert.rejects(
-			api.apps.create(new Uint8Array([1]), { signal: controller.signal }),
+			api.downloadSnapshot("https://s/x.zip?k", { signal: controller.signal }),
 			{ name: "AbortError" },
 		);
 		assert.equal(calls.length, 1);
@@ -431,7 +431,7 @@ describe("errors", () => {
 		await assert.rejects(api.apps.get("a1"), isError({ code: "TIMEOUT" }));
 	});
 
-	test("timeout floors: 120 s for held-open calls and ai.chat", async (t) => {
+	test("timeout floors: 120 s for held-open calls and the AI", async (t) => {
 		const timer = t.mock.method(globalThis, "setTimeout");
 		const { api } = mock(() => json(200, { status: "success" }), {
 			timeoutMs: 20,
@@ -445,6 +445,17 @@ describe("errors", () => {
 		assert.equal(await delay(() => api.apps.restart("a1")), 120_000);
 		assert.equal(await delay(() => api.databases.create({} as never)), 120_000);
 		assert.equal(await delay(() => api.ai.chat({ messages: [] })), 120_000);
+		assert.equal(
+			await delay(() => api.ai.decide({ state: "s", questions: {} })),
+			120_000,
+		);
+		// A certificate reset restarts the database and can take 30 s on its own
+		for (const reset of ["certificate", "password"] as const) {
+			assert.equal(
+				await delay(() => api.databases.resetCredentials("d1", reset)),
+				120_000,
+			);
+		}
 		// A larger timeoutMs wins over the floor
 		const big = mock(() => json(200, { status: "success" }), {
 			timeoutMs: 900_000,
@@ -515,22 +526,24 @@ describe("retries", () => {
 		assert.equal(calls.length, 1);
 	});
 
-	test("503 UPLOAD_BUSY is retried, even on POST", async () => {
+	test("503 UPLOAD_BUSY is no longer retried (the API stopped sending it)", async () => {
 		const { api, calls } = flaky(() =>
 			json(503, { status: "error", code: "UPLOAD_BUSY" }),
 		);
-		await api.apps.create(new Uint8Array([1]));
-		assert.equal(calls.length, 2);
-		assert.ok(calls[1].body instanceof FormData, "the upload is re-sent");
+		await assert.rejects(
+			api.apps.create(new Uint8Array([1])),
+			isError({ status: 503, code: "UPLOAD_BUSY" }),
+		);
+		assert.equal(calls.length, 1);
 	});
 
-	test("503 UPLOAD_BUSY re-sends a disk-backed upload", async () => {
+	test("503 ANALYTICS_BUSY re-sends a disk-backed upload", async () => {
 		const dir = mkdtempSync(join(tmpdir(), "sqcloud-"));
 		try {
 			const file = join(dir, "app.zip");
 			writeFileSync(file, "zip-content");
 			const { api, calls } = flaky(() =>
-				json(503, { status: "error", code: "UPLOAD_BUSY" }),
+				json(503, { status: "error", code: "ANALYTICS_BUSY" }),
 			);
 			await api.apps.create(file);
 			assert.equal(calls.length, 2);
@@ -574,7 +587,7 @@ describe("retries", () => {
 	});
 
 	test("backoff: min(8 s, 500 ms * 2^n) * U(0.5, 1), always before the retry", async (t) => {
-		// An upload has no timeout timer: every setTimeout here is a backoff wait
+		// No timeout timer (timeoutMs 0): every setTimeout here is a backoff wait
 		const real = globalThis.setTimeout;
 		const waits: [ms: number, callsSoFar: number][] = [];
 		let sent = 0;
@@ -586,13 +599,13 @@ describe("retries", () => {
 		const { api } = mock(
 			() => {
 				sent++;
-				return json(503, { status: "error", code: "UPLOAD_BUSY" });
+				return json(503, { status: "error", code: "ANALYTICS_BUSY" });
 			},
-			{ maxRetries: 6 },
+			{ maxRetries: 6, timeoutMs: 0 },
 		);
 		const run = async () => {
 			waits.length = sent = 0;
-			await assert.rejects(api.apps.create(new Uint8Array([1])));
+			await assert.rejects(api.apps.network.logs("a1", "a", "b"));
 			return waits;
 		};
 		// Wait n comes after attempt n+1 was sent, and before the next one
@@ -606,14 +619,14 @@ describe("retries", () => {
 
 	test("gives up after maxRetries", async () => {
 		const { api, calls } = mock(
-			() => json(503, { status: "error", code: "UPLOAD_BUSY" }),
+			() => json(503, { status: "error", code: "ANALYTICS_BUSY" }),
 			{
 				maxRetries: 2,
 			},
 		);
 		await assert.rejects(
-			api.apps.create(new Uint8Array([1])),
-			isError({ code: "UPLOAD_BUSY" }),
+			api.apps.network.logs("a1", "a", "b"),
+			isError({ code: "ANALYTICS_BUSY" }),
 		);
 		assert.equal(calls.length, 3);
 	});
@@ -983,5 +996,46 @@ describe("payloads", () => {
 			repositoryBranch: "main",
 		});
 		assert.ok(calls[0].init.signal, "the default timeout applies");
+	});
+
+	test("members.update takes a role or the changes, and sends only what is given", async () => {
+		const { api, calls } = mock(() => ok());
+		const base = { workspaceId: "w1", memberId: "u1" };
+		await api.workspaces.members.update("w1", "u1", "maintain");
+		await api.workspaces.members.update("w1", "u1", { alerts: false });
+		await api.workspaces.members.update("w1", "u1", {
+			expiresAt: new Date("2026-12-31T12:00:00Z"),
+		});
+		await api.workspaces.members.update("w1", "u1", { expiresAt: null });
+		await api.workspaces.members.add("w1", "c", "view");
+		assert.deepEqual(
+			calls.map((call) => call.body),
+			[
+				{ ...base, group: "maintain" },
+				{ ...base, alerts: false },
+				{ ...base, expires_at: "2026-12-31T12:00:00.000Z" },
+				{ ...base, expires_at: null },
+				{ workspaceId: "w1", code: "c", group: "view" },
+			],
+		);
+	});
+
+	test("workspace sharing sends one id as appId/databaseId and a list as appIds/databaseIds", async () => {
+		const { api, calls } = mock(() => ok());
+		await api.workspaces.apps.add("w1", "a1");
+		await api.workspaces.apps.add("w1", ["a1", "a2"]);
+		await api.workspaces.databases.add("w1", "d1");
+		await api.workspaces.databases.add("w1", ["d1", "d2"]);
+		await api.workspaces.update("w1", { icon: null });
+		assert.deepEqual(
+			calls.map((call) => call.body),
+			[
+				{ workspaceId: "w1", appId: "a1" },
+				{ workspaceId: "w1", appIds: ["a1", "a2"] },
+				{ workspaceId: "w1", databaseId: "d1" },
+				{ workspaceId: "w1", databaseIds: ["d1", "d2"] },
+				{ workspaceId: "w1", icon: null },
+			],
+		);
 	});
 });

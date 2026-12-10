@@ -11,6 +11,7 @@ const db = await api.databases.create({
 });
 console.log(db.connection_url, db.password);
 
+// A new RAM size restarts PostgreSQL, MySQL and Redis. MongoDB is resized live.
 await api.databases.update(db.id, { ram: 2048 });
 console.log(
 	await api.databases.status(db.id),
@@ -21,6 +22,10 @@ console.log(
 const pem = atob(await api.databases.certificate(db.id));
 const password = await api.databases.resetCredentials(db.id, "password");
 console.log(pem.length, password);
+
+// A workspace Viewer or Manager gets the database without its port
+const { port } = await api.databases.get(db.id);
+console.log(port ?? "no access to the data");
 
 // Snapshots work the same way as for applications
 const result = await api.databases.snapshots.create(db.id);

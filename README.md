@@ -12,9 +12,9 @@
   <img alt="Downloads" src="https://img.shields.io/npm/dw/@squarecloud/api">
 </div>
 
-- **Zero runtime dependencies**, about 17 KB (5.5 KB gzipped), as ESM and CommonJS.
+- **Zero runtime dependencies**, about 18 KB (5.6 KB gzipped), as ESM and CommonJS.
 - Runs on **Node.js 22+, Deno, Bun and edge runtimes**. It also runs in a browser, but that would expose your API key.
-- Covers all **69 operations** of the Square Cloud API, checked against the pinned OpenAPI spec on every CI run.
+- Covers all **74 operations** of the Square Cloud API, checked against the pinned OpenAPI spec on every CI run.
 - Uploads and snapshot downloads **stream**, and realtime logs and status arrive as an **async iterator**.
 - **One error type**, `SquareCloudAPIError`, for every API, network and local failure.
 
@@ -51,7 +51,7 @@ await api.apps.restart(appId);
 console.log(await api.apps.logs(appId));
 ```
 
-Every method takes ids first and returns plain objects. A method that changes something resolves to `undefined`, unless the API returns data or the SDK reports progress. The `create` methods, `envs.*`, `deploys.setWebhook()`, `deploys.linkGithubApp()` and `databases.resetCredentials()` return data, and `snapshots.restore()` reports progress with `{ pending }`. A string result is never `undefined`, because the SDK returns `""` when the API sends none. More examples are in [`examples/`](examples): [apps](examples/apps.ts), [realtime](examples/realtime.ts), [snapshots](examples/snapshots.ts), [databases](examples/databases.ts) and [workspaces](examples/workspaces.ts).
+Every method takes ids first and returns plain objects. A method that changes something resolves to `undefined`, unless the API returns data or the SDK reports progress. The `create` methods, `envs.*`, `deploys.setWebhook()`, `deploys.linkGithubApp()`, `databases.resetCredentials()` and `workspaces.update()` return data, and `snapshots.restore()` reports progress with `{ pending }`. A string result is never `undefined`, because the SDK returns `""` when the API sends none. More examples are in [`examples/`](examples): [apps](examples/apps.ts), [realtime](examples/realtime.ts), [snapshots](examples/snapshots.ts), [databases](examples/databases.ts) and [workspaces](examples/workspaces.ts).
 
 ## Configuration
 
@@ -78,31 +78,38 @@ new SquareCloudAPI(apiKey, {
 
 ## API
 
-Every application id can also be a composite id, `<appId>-<workspaceId>`, which acts on an application that someone shared with you through a workspace.
+Every application id can also be a composite id, `<appId>-<workspaceId>`, which acts on an application that someone shared with you through a workspace. Database ids work the same way, as `<databaseId>-<workspaceId>`. What a member can do depends on their role: a Viewer or Manager gets a shared database without its `port`, and only the owner can update or delete it.
 
 | Group | Methods |
 |---|---|
 | `api.account` | `me()`, `snapshots({ scope })` |
 | `api.service` | `status()`, which works without a valid API key |
-| `api.ai` | `chat(request)`, in the OpenAI chat completions format, without streaming |
+| `api.ai` | `chat(request)`, in the OpenAI chat completions format (this SDK does not stream), `decide(request)` |
 | `api.apps` | `create(file, { signal })`, `get(id)`, `delete(id)`, `statusAll({ workspaceId })`, `status(id, { raw })`, `start(id)`, `stop(id)`, `restart(id)`, `logs(id)`, `metrics(id, { range })`, `realtime(id, { signal })`, `domains()`, `loadBalancers()`, `commit(id, file, { path, filename, signal })` |
 | `api.apps.deploys` | `setWebhook(id, accessToken)`, `linkGithubApp(id, repository, branch)`, `unlinkGithubApp(id)`, `list(id)`, `current(id)` |
 | `api.apps.envs` | `get(id)`, `set(id, envs)`, `replace(id, envs)`, `delete(id, keys)` |
 | `api.apps.files` | `list(id, path?)`, `read(id, path)` → `Uint8Array`, `write(id, path, content, { signal })`, `move(id, path, to)`, `delete(id, path)` |
 | `api.apps.snapshots` | `list(id)`, `create(id)`, `restore(id, name, versionId)` → `{ pending }`, `restoreState(id)` |
-| `api.apps.network` | `analytics(id, start, end, filters?)`, `errors(id, start, end, { include_4xx })`, `logs(id, start, end)`, `performance(id, start, end)`, `dns(id)`, `setDomain(id, domain)`, `purgeCache(id)` |
-| `api.databases` | `create(db)`, `get(id)`, `update(id, { name, ram })`, `delete(id)`, `start(id)`, `stop(id)`, `status(id, { raw })`, `metrics(id, { range })`, `statusAll()`, `certificate(id)`, `resetCredentials(id, "password" \| "certificate")` → the new password, or `""` |
+| `api.apps.network` | `analytics(id, start, end, filters?)`, `errors(id, start, end, { include_4xx })`, `logs(id, start, end)`, `performance(id, start, end)`, `dns(id)`, `setDomain(id, domain)`, `purgeCache(id)`, `outbound(id)` |
+| `api.databases` | `create(db)`, `get(id)`, `update(id, { name, ram })`, `delete(id)`, `start(id)`, `stop(id)`, `status(id, { raw })`, `metrics(id, { range })`, `statusAll({ workspaceId })`, `certificate(id)`, `resetCredentials(id, "password" \| "certificate")` → the new password, or `""` |
 | `api.databases.snapshots` | `list(id)`, `create(id)`, `restore(id, name, versionId)` → `{ pending }`, `restoreState(id)` |
-| `api.workspaces` | `create(name)`, `list()`, `get(id)`, `delete(id)`, `leave(id)` |
-| `api.workspaces.members` | `add(workspaceId, code, group)`, `update(workspaceId, memberId, group)`, `remove(workspaceId, memberId)`, `inviteCode()` |
-| `api.workspaces.apps` | `add(workspaceId, appId)`, `remove(workspaceId, appId)` |
+| `api.workspaces` | `create(name)`, `list()`, `get(id)`, `update(id, { name, icon })`, `delete(id)`, `leave(id)` |
+| `api.workspaces.members` | `add(workspaceId, code, group, { expiresAt })`, `update(workspaceId, memberId, group \| { group, expiresAt, alerts })`, `remove(workspaceId, memberId)`, `inviteCode()` |
+| `api.workspaces.apps` | `add(workspaceId, appId \| appIds)`, `remove(workspaceId, appId)` |
+| `api.workspaces.databases` | `add(workspaceId, databaseId \| databaseIds)`, `remove(workspaceId, databaseId)` |
 | `api` | `downloadSnapshot(url, { signal })` → `ReadableStream` |
 
-Field names are the API's own, such as `created_at`, `content_type` and `include_4xx`, so the [API reference](https://docs.squarecloud.app/api-reference) applies as is.
+Field names are the API's own, such as `created_at`, `content_type` and `include_4xx`, so the [API reference](https://docs.squarecloud.app/en/api-reference/introduction) applies as is.
 
 - `start` and `end` take an ISO 8601 string or a `Date`.
 - An id that is empty, `.` or `..` throws `INVALID_ID` before anything is sent.
 - `network.analytics()`, `errors()` and `performance()` return `null` for a window with no traffic.
+- `network.outbound()` lists the hosts any application, website or not, connected to in the last 15 minutes. It throws 409 `OUTBOUND_UNAVAILABLE` when connection capture is off for the application.
+- `network.dns()` reports a domain as ready when every record without `fallback` or `optional` is `active`. Behind your own proxy, the traffic record is `proxied` and the SSL records are `optional`. A TXT record that is not active yet shows what public DNS holds in `observed`.
+- `workspaces.members.update()` takes a role, or an object with any of `group`, `expiresAt` and `alerts`. `expiresAt` takes a date such as `"2026-12-31"`, a date and time with its time zone, or a `Date`, and `null` removes the deadline. `workspaces.apps.add()` and `workspaces.databases.add()` take one id or a list of up to 20, shared all or nothing. An API key that adds a member or changes a role must hold the scopes of that role, or the call throws 403 `SCOPE_NOT_GRANTABLE`.
+- A new `ram` in `databases.update()` restarts PostgreSQL, MySQL and Redis, and the most is 32768 MB.
+- Environment variable values can span several lines. `envs.set()` and `envs.delete()` throw 409 `ENV_FILE_UNPARSEABLE` when the `.env` file cannot be read, and `envs.replace()` rewrites it.
+- `ai.decide()` answers typed questions about some content: yes or no (`noul`), one of several options (`choice`) or a level on a scale (`score`), each with its probabilities.
 - Each analytics filter takes the exact `type` value of an item in its breakdown. A provider looks like `GOOGLE (15169)`. A malformed filter throws 400 `INVALID_FILTER`.
 - `metrics()` returns points newest first. By default it covers the last 24 hours, with a point every 5 minutes, or every 10 minutes for applications under 512 MB. With `{ range: "7d" }` it returns hourly points for the last 7 days, with the hour's `cpu_max` and `ram_max` peaks, on Pro and Enterprise plans for 512 MB or more. Other plans and smaller applications get the 24-hour answer without an error, so check the points you got rather than the range you asked for. An unknown range throws 400 `INVALID_PARAMETERS`.
 
@@ -126,7 +133,7 @@ const bytes: Uint8Array = await api.apps.files.read(appId, "/config.json");
 await api.apps.files.move(appId, "/config.json", "/config.old.json");
 ```
 
-A string is written as text and bytes are written as they are, so binary files round-trip intact. Empty content, `""` or empty bytes, creates an empty file. `read()` returns the file's bytes. Content over 10 MB throws `FILE_TOO_LARGE` before anything is sent, and reading a file over 10 MB throws 413 `FILE_TOO_LARGE`. Content over 1 MiB is sent without a timeout, like an upload, so pass `{ signal }` if you need to cancel it. Listing a missing directory throws 404 `FILE_NOT_FOUND`, a path you have no access to throws 403 `BLOCKED_PATH`, and paths are at most 256 characters long.
+A string is written as text and bytes are written as they are, so binary files round-trip intact. Empty content, `""` or empty bytes, creates an empty file. `read()` returns the file's bytes. Content over 10 MB throws `FILE_TOO_LARGE` before anything is sent, and reading a file over 10 MB throws 413 `FILE_TOO_LARGE`. Content over 1 MiB is sent without a timeout, like an upload, so pass `{ signal }` if you need to cancel it. Listing a missing directory throws 404 `FILE_NOT_FOUND`, a path you have no access to throws 403 `BLOCKED_PATH`, and paths are at most 256 characters long. A workspace Maintainer or a lower role does not see the application's restricted files, such as every kind of `.env` file and the configuration file. Reading too many files at once throws 429 `RATE_LIMITED`, which clears as soon as your other reads finish, so read a few files at a time. Writing a website's configuration file without a `SUBDOMAIN` throws 400 `SUBDOMAIN_REQUIRED`.
 
 ### Snapshots
 
@@ -138,7 +145,7 @@ A string is written as text and bytes are written as they are, so binary files r
 const result = await api.apps.snapshots.create(appId);
 if (!result.pending && result.url) {
   const zip = await api.downloadSnapshot(result.url); // a ReadableStream, never buffered
-  await zip.pipeTo(Writable.toWeb(fs.createWriteStream("backup.zip")));
+  await zip.pipeTo(Writable.toWeb(fs.createWriteStream("snapshot.zip")));
 }
 
 const [latest] = await api.apps.snapshots.list(appId);
@@ -150,17 +157,18 @@ while (pending && (state === "queued" || state === "running")) {
 }
 ```
 
-Every listed snapshot carries the `version_id` that `restore()` takes and a signed download `url`, under the API's own names. The `url` is valid for 1 hour. Only `create()` can come back without a link, when an API key without the `snapshots:read` scope gets `{ pending: false }` with `url` and `key` as `""`. Listings throw 503 `SNAPSHOTS_UNAVAILABLE` when snapshot storage cannot answer, so try again in about 30 seconds. `downloadSnapshot()` never sends your API key to the snapshot link, and it has no timeout, so pass a `signal` to cancel it.
+Every listed snapshot carries the `version_id` that `restore()` takes and a signed download `url`, under the API's own names. A link from `create()` is valid for 1 hour. Listings are cached, so a listed link can have as little as about 15 minutes left. Download soon after you list, and list again when a link has expired. Only `create()` can come back without a link, when an API key without the `snapshots:read` scope gets `{ pending: false }` with `url` and `key` as `""`. Listings throw 503 `SNAPSHOTS_UNAVAILABLE` when snapshot storage cannot answer, so try again in about 30 seconds. `downloadSnapshot()` never sends your API key to the snapshot link, and it has no timeout, so pass a `signal` to cancel it.
 
 A restore can fail with these errors:
 
 - 400 `MISSING_PARAMETERS`, `INVALID_SNAPSHOT_ID` or `INVALID_VERSION_ID`, and for a database also `SNAPSHOT_DATABASE_MISMATCH`.
 - 404 `APP_NOT_FOUND` or `DATABASE_NOT_FOUND`, `SNAPSHOT_NOT_FOUND`, `SNAPSHOT_RESTORE_FAILED`, `SNAPSHOT_CORRUPT`, `RESTORE_INTERRUPTED` or `CONTAINER_NOT_FOUND`.
-- 409 `RESTORE_IN_PROGRESS` or `SNAPSHOT_IN_PROGRESS`, while another restore or a snapshot is running.
+- 409 `RESTORE_IN_PROGRESS` or `SNAPSHOT_IN_PROGRESS`, while another restore or a snapshot is running. 409 `CONTAINER_TEMPORARILY_SUSPENDED` for a suspended application, and 409 `UPGRADE_IN_PROGRESS` while a database's engine is being upgraded.
 - 413 `PAYLOAD_TOO_LARGE`.
-- 503 `CLUSTER_MAINTENANCE_TRY_LATER`, during maintenance.
+- 429 `DAILY_RESTORES_LIMIT_REACHED`, when you have used today's restores. You get as many as your plan's daily snapshots, for applications and databases together, so trying again does not help until a restore from the last 24 hours ages out.
+- 503 `SNAPSHOTS_UNAVAILABLE`, when snapshot storage cannot answer (try again in about 30 seconds), and 503 `CLUSTER_MAINTENANCE_TRY_LATER`, during maintenance.
 
-While a restore runs, delete, start, stop, restart and snapshot create of that application or database throw 409 `RESTORE_IN_PROGRESS`, and `status()` reports `restoring: true`.
+While a restore runs, delete, start, stop, restart, `commit()` and snapshot create of that application or database, and a database's `update()` and `resetCredentials()`, throw 409 `RESTORE_IN_PROGRESS`, and `status()` reports `restoring: true`.
 
 ### Realtime
 
@@ -189,7 +197,7 @@ const { app, webhook } = await api.apps.deploys.current(appId); // {} when nothi
 await api.apps.deploys.unlinkGithubApp(appId);
 ```
 
-Linking needs an API key with the `apps:deploy` scope and a connected GitHub account, or it throws 403 `GITHUB_NOT_CONNECTED`. The repository must be in a GitHub App installation of that GitHub account, or it throws 403 `REPOSITORY_NOT_AVAILABLE`, and the account needs write access to it, or it throws 403 `REPOSITORY_PERMISSION_REQUIRED`. A 502 `FAILED_TO_FETCH` means GitHub did not confirm the branch, and it is safe to try again. A repository and branch that another application already links, in any account, throw 409 `REPOSITORY_BRANCH_ALREADY_CONFIGURED`. The other application's id appears in `message` only when that application is yours. To link a different repository, unlink first, because linking an application that is already linked throws 400 `GIT_ALREADY_CONFIGURED`. Unlinking without a link throws 400 `GIT_NOT_CONFIGURED`. Link and unlink share a limit of 3 calls a minute.
+Linking needs an API key with the `apps:deploy` scope and a connected GitHub account, or it throws 403 `GITHUB_NOT_CONNECTED`. The repository must be in a GitHub App installation of that GitHub account, or it throws 403 `REPOSITORY_NOT_AVAILABLE`, and the account needs write access to it, or it throws 403 `REPOSITORY_PERMISSION_REQUIRED`. A 502 `FAILED_TO_FETCH` means GitHub did not confirm the branch, and it is safe to try again. A repository and branch that another application already links, in any account, throw 409 `REPOSITORY_BRANCH_ALREADY_CONFIGURED`. The other application's id appears in `message` only when that application is yours. To link a different repository, unlink first, because linking an application that is already linked throws 400 `GIT_ALREADY_CONFIGURED`. Unlinking without a link throws 400 `GIT_NOT_CONFIGURED`. Link and unlink share a limit of 3 calls a minute. In a workspace, `deploys.list()` needs the Manager role or above.
 
 ## Errors
 
@@ -210,17 +218,17 @@ try {
 - When no response arrives, `status` is `0` and `code` is `NETWORK_ERROR`, with the original error in `cause`, or `TIMEOUT`.
 - Local checks stop a call before anything is sent. They throw with `status` `0` and `FILE_TOO_LARGE`, or with `INVALID_ID` for an id that is empty, `.` or `..`.
 - `message` is the API's explanation, or the code when the API sent only a code. A failed response without a code, such as a proxy error page or a failed snapshot download, is `UNKNOWN_ERROR` with the message `HTTP <status>`. A successful response that is not valid JSON is `UNKNOWN_ERROR` with the message `Invalid JSON in HTTP <status> response`.
-- A refused `start()`, `stop()` or `restart()` is 409 with only a code, so read `code` rather than `message`. The codes are `CONTAINER_ALREADY_STARTED`, `CONTAINER_ALREADY_STOPPED`, `CONTAINER_TEMPORARILY_SUSPENDED`, `CONTAINER_NOT_FOUND`, `CONTAINER_INSUFFICIENT_DISK_SPACE`, `CONTAINER_NETWORK_CONFLICT`, `ACTION_FAILED` and `RESTORE_IN_PROGRESS`. Starting a running application or database throws `CONTAINER_ALREADY_STARTED`, and stopping a stopped one throws `CONTAINER_ALREADY_STOPPED`.
+- A refused `start()`, `stop()` or `restart()` is 409 with only a code, so read `code` rather than `message`. The codes are `CONTAINER_ALREADY_STARTED`, `CONTAINER_ALREADY_STOPPED`, `CONTAINER_TEMPORARILY_SUSPENDED`, `CONTAINER_NOT_FOUND`, `CONTAINER_INSUFFICIENT_DISK_SPACE`, `CONTAINER_NETWORK_CONFLICT`, `ACTION_FAILED` and `RESTORE_IN_PROGRESS`. Starting a running application or database throws `CONTAINER_ALREADY_STARTED`, and stopping a stopped one throws `CONTAINER_ALREADY_STOPPED`. A 503 `ACTION_FAILED` means no answer came in time and the action may still have run, so check the status before you try again.
 - A successful HTTP status whose body is `{"status": "error"}` also throws. A 202 is never an error, so `SNAPSHOT_PROCESSING` and `SNAPSHOT_RESTORE_PROCESSING` resolve to `{ pending: true }`.
 - A busy resource throws 409 `RESTORE_IN_PROGRESS` or `SNAPSHOT_IN_PROGRESS`, or `ENV_BUSY` when another request is changing the application's environment variables. Try again when the other operation ends.
 - A missing, unknown or expired API key throws 401 `ACCESS_DENIED`.
-- Every `ai.chat()` error, including authentication, rate limits and 5xx, follows the OpenAI format. `code` is the lowercase OpenAI code, such as `access_denied`, `upgrade_required`, `rate_limit_exceeded` or `database_unavailable`, or the error `type` when there is no code.
+- Every `ai.chat()` and `ai.decide()` error, including authentication, rate limits and 5xx, follows the OpenAI format. `code` is the lowercase OpenAI code, such as `access_denied`, `upgrade_required`, `rate_limit_exceeded` or `database_unavailable`, or the error `type` when there is no code.
 - The `ErrorCode` type lists the API's error codes, for autocompletion.
 
 ## Retries, timeouts and rate limits
 
-- **Timeouts.** `timeoutMs`, 30 seconds by default, applies to each attempt. Calls that can take more than a minute have a timeout of at least 120 seconds, and a larger `timeoutMs` wins. These are `start()`, `stop()` and `restart()` of applications and databases, `databases.create()`, snapshot `create()` and `restore()`, and `ai.chat()`. A `timeoutMs` of `0` or less, `Infinity`, or `2^31` or more disables every timeout, including that minimum. Uploads, `files.write()` over 1 MiB and `downloadSnapshot()` have no timeout, so pass a `signal` to cancel them. `realtime()` is timed only until the stream opens. `ai.chat()` throws 503 `server_overloaded` when the completion takes longer than 90 seconds, and you can retry it yourself.
-- **Retries.** The SDK retries only failures that are safe to repeat. These are network errors on GET calls, including a response cut off mid-read, a realtime open and a `downloadSnapshot()` before its response, and 503 `UPLOAD_BUSY`, `ANALYTICS_BUSY` and, on GET calls only, `DATABASE_UNAVAILABLE`. It retries up to `maxRetries` times, 2 by default. The wait starts at 500 ms and doubles each time, up to 8 seconds, with random jitter. It never retries timeouts, a 429, the AI's 503 `server_overloaded`, 503 `SNAPSHOTS_UNAVAILABLE` or `CLUSTER_MAINTENANCE_TRY_LATER`, or the 409 of a busy resource. A 503 `DATABASE_UNAVAILABLE` can arrive after a change was already applied, so the SDK retries it only on GET calls. Retry your own idempotent changes yourself.
+- **Timeouts.** `timeoutMs`, 30 seconds by default, applies to each attempt. Calls that can take more than a minute have a timeout of at least 120 seconds, and a larger `timeoutMs` wins. These are `start()`, `stop()` and `restart()` of applications and databases, `databases.create()`, `databases.resetCredentials()` (a new certificate restarts the database), snapshot `create()` and `restore()`, `ai.chat()` and `ai.decide()`. A `timeoutMs` of `0` or less, `Infinity`, or `2^31` or more disables every timeout, including that minimum. Uploads, `files.write()` over 1 MiB and `downloadSnapshot()` have no timeout, so pass a `signal` to cancel them. `realtime()` is timed only until the stream opens. `ai.chat()` throws 503 `server_overloaded` when the completion takes longer than 90 seconds, and you can retry it yourself.
+- **Retries.** The SDK retries only failures that are safe to repeat. These are network errors on GET calls, including a response cut off mid-read, a realtime open and a `downloadSnapshot()` before its response, and 503 `ANALYTICS_BUSY` and, on GET calls only, `DATABASE_UNAVAILABLE`. It retries up to `maxRetries` times, 2 by default. The wait starts at 500 ms and doubles each time, up to 8 seconds, with random jitter. It never retries timeouts, a 429, the AI's 503 `server_overloaded`, 503 `SNAPSHOTS_UNAVAILABLE` or `CLUSTER_MAINTENANCE_TRY_LATER`, or the 409 of a busy resource. A 503 `DATABASE_UNAVAILABLE` can arrive after a change was already applied, so the SDK retries it only on GET calls. Retry your own idempotent changes yourself.
 - **Rate limits.** Every account has a global limit of requests per minute, set by its plan ([values](https://docs.squarecloud.app/en/api-reference/limitations-and-restrictions)). Going over it, or over a method's own limit, throws 429 `RATE_LIMITED` or `KEEP_CALM`. `RATE_LIMITED` can block the account, API key or IP for about 30 minutes. It replaces the older `RATE_LIMIT` and `RATE_LIMIT_EXCEEDED` codes. The API sends no `Retry-After` header, which is why the SDK never retries a 429.
 
 ## Development
@@ -232,7 +240,7 @@ pnpm build                                        # writes lib/: ESM, CommonJS a
 pnpm gen:spec                                     # regenerates spec/openapi.d.ts after spec/openapi.json changes
 ```
 
-The offline suites, `test/transport.test.ts`, `test/streams.test.ts` and `test/conformance.test.ts`, never reach the API. The live suite runs all 69 operations against the real API.
+The offline suites, `test/transport.test.ts`, `test/streams.test.ts` and `test/conformance.test.ts`, never reach the API. The live suite runs all 74 operations against the real API.
 
 ```bash
 SQUARECLOUD_API_KEY=... pnpm test:live

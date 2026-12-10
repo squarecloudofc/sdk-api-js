@@ -31,6 +31,8 @@ import type {
 	DatabaseCreated,
 	DatabaseUpdate,
 	DateInput,
+	Decision,
+	DecisionRequest,
 	DeployCurrent,
 	DeployEvent,
 	DNSRecord,
@@ -45,6 +47,7 @@ import type {
 	NetworkErrors,
 	NetworkLog,
 	NetworkPerformance,
+	OutboundConnections,
 	RealtimeEvent,
 	RealtimeStatus,
 	RuntimeStats,
@@ -59,6 +62,9 @@ import type {
 	Workspace,
 	WorkspaceCreated,
 	WorkspaceGroup,
+	WorkspaceMemberUpdate,
+	WorkspaceUpdate,
+	WorkspaceUpdated,
 } from "./types.ts";
 
 // Inlined by the bundler: no runtime `process` access, however the build is run
@@ -73,10 +79,14 @@ const MAX_FILE = 10 * 1024 * 1024;
 const LARGE_WRITE = 1024 * 1024;
 /**
  * Timeout floor for calls the server holds open: a snapshot or restore answers 202
- * only at ~90 s, database provisioning and lifecycle actions take up to 95 s.
+ * only at ~90 s, database provisioning and lifecycle actions take up to 95 s, and a
+ * certificate reset waits up to 30 s for the database to restart.
  */
 const SLOW_MS = 120_000;
-/** AI chat: the gateway answers 503 `server_overloaded` past its 90 s deadline for the whole request. */
+/**
+ * AI: the gateway answers 503 `server_overloaded` past its 90 s chat deadline, and a
+ * decision has a 30 s deadline that the default 30 s timeout would race.
+ */
 const AI_MS = 120_000;
 /** The API admits one realtime open per app every 5 s (`KEEP_CALM` otherwise), plus 0.5 s for skew. */
 const REALTIME_PACE_MS = 5500;
@@ -85,7 +95,7 @@ type Query = Record<string, DateInput | boolean | undefined>;
 type RequestOptions = {
 	/** `undefined`, `""` and `false` values are not sent. */
 	query?: Query;
-	/** A value to serialize, or an already-serialized JSON string. */
+	/** A value to send as the JSON body. */
 	json?: unknown;
 	/** Multipart upload: no timeout. */
 	body?: FormData;
@@ -132,14 +142,14 @@ const sleep = (attempt: number, signal?: AbortSignal, min = 0) =>
  * Only what is safe to repeat: a network error on GET, or a 503 the API rejects
  * before doing any work. 429 is never retried (`RATE_LIMITED` can be a 30-min block).
  * `DATABASE_UNAVAILABLE` can fire mid-handler, so a mutation may already be applied:
- * GET only (the caller may retry its own idempotent mutations).
+ * GET only (the caller may retry its own idempotent mutations). `UPLOAD_BUSY` is gone
+ * from the API, so it is no longer retried.
  */
 const retryable = (method: string, { status, code }: SquareCloudAPIError) =>
 	status === 0
 		? code === "NETWORK_ERROR" && method === "GET"
 		: status === 503 &&
-			(code === "UPLOAD_BUSY" ||
-				code === "ANALYTICS_BUSY" ||
+			(code === "ANALYTICS_BUSY" ||
 				(code === "DATABASE_UNAVAILABLE" && method === "GET"));
 
 /**
@@ -258,12 +268,7 @@ export class SquareCloudAPI {
 		const init: RequestInit = {
 			method,
 			headers,
-			body:
-				json === undefined
-					? body
-					: typeof json === "string"
-						? json
-						: JSON.stringify(json),
+			body: json === undefined ? body : JSON.stringify(json),
 		};
 		// A disabled timeout (0) disables the floors too
 		const ms =
@@ -494,7 +499,8 @@ export class SquareCloudAPI {
 			 * @param id - The application or database id (see {@link SquareCloudAPI.apps}
 			 * for workspace applications).
 			 * @returns The snapshots. Each one carries the `name` and `version_id` that
-			 * `restore()` takes, and a signed download `url` that is valid for 1 hour.
+			 * `restore()` takes, and a signed download `url`. Listings are cached, so a
+			 * listed link can have as little as about 15 minutes left.
 			 * @throws {SquareCloudAPIError} 503 `SNAPSHOTS_UNAVAILABLE` when snapshot storage
 			 * cannot answer. Try again in about 30 seconds.
 			 */
@@ -514,9 +520,9 @@ export class SquareCloudAPI {
 			 * again.
 			 * @throws {SquareCloudAPIError} 429 `DAILY_SNAPSHOTS_LIMIT_REACHED` when you have
 			 * used your plan's daily snapshots, 409 `RESTORE_IN_PROGRESS` while a snapshot
-			 * is being restored (try again when it ends), and 503
-			 * `CLUSTER_MAINTENANCE_TRY_LATER` during maintenance (try again in a few
-			 * minutes).
+			 * is being restored (try again when it ends), 409 `UPGRADE_IN_PROGRESS` while a
+			 * database's engine is being upgraded, and 503 `CLUSTER_MAINTENANCE_TRY_LATER`
+			 * during maintenance (try again in a few minutes).
 			 *
 			 * @remarks You can create one snapshot every 3 minutes, and each one counts
 			 * against your plan's daily snapshot quota. The call can take a while, so its
@@ -554,9 +560,17 @@ export class SquareCloudAPI {
 			 * `CONTAINER_NOT_FOUND` when the restore itself fails.
 			 * @throws {SquareCloudAPIError} 409 `RESTORE_IN_PROGRESS` or
 			 * `SNAPSHOT_IN_PROGRESS` while another restore or a snapshot is running (try
-			 * again when it ends), 413 `PAYLOAD_TOO_LARGE`, and 503
-			 * `CLUSTER_MAINTENANCE_TRY_LATER` during maintenance (try again in a few
-			 * minutes).
+			 * again when it ends). 409 `CONTAINER_TEMPORARILY_SUSPENDED` when the
+			 * application is suspended, and 409 `UPGRADE_IN_PROGRESS` while a database's
+			 * engine is being upgraded.
+			 * @throws {SquareCloudAPIError} 429 `DAILY_RESTORES_LIMIT_REACHED` when you have
+			 * used today's restores. You get as many as your plan's daily snapshots, for
+			 * applications and databases together, so trying again does not help until a
+			 * restore from the last 24 hours ages out.
+			 * @throws {SquareCloudAPIError} 413 `PAYLOAD_TOO_LARGE`. 503
+			 * `SNAPSHOTS_UNAVAILABLE` when snapshot storage cannot answer (try again in
+			 * about 30 seconds), and 503 `CLUSTER_MAINTENANCE_TRY_LATER` during
+			 * maintenance (try again in a few minutes).
 			 *
 			 * @remarks The call can take a while, so its timeout is never shorter than
 			 * 120 seconds.
@@ -638,7 +652,8 @@ export class SquareCloudAPI {
 	 * it in memory.
 	 *
 	 * @param url - The signed `url` of a snapshot, from `snapshots.list()`,
-	 * `snapshots.create()` or `account.snapshots()`. It is valid for 1 hour.
+	 * `snapshots.create()` or `account.snapshots()`. A link from `create()` is valid for
+	 * 1 hour, and a listed one can have as little as about 15 minutes left.
 	 * @param options.signal - Cancels the download. Downloads have no timeout.
 	 * @returns A stream of the snapshot's zip file.
 	 * @throws {SquareCloudAPIError} `UNKNOWN_ERROR` with the HTTP status when the
@@ -654,7 +669,7 @@ export class SquareCloudAPI {
 	 * import { Writable } from "node:stream";
 	 *
 	 * const zip = await api.downloadSnapshot(snapshot.url);
-	 * await zip.pipeTo(Writable.toWeb(createWriteStream("backup.zip")));
+	 * await zip.pipeTo(Writable.toWeb(createWriteStream("snapshot.zip")));
 	 * ```
 	 */
 	async downloadSnapshot(
@@ -682,8 +697,8 @@ export class SquareCloudAPI {
 		 *
 		 * @param options.scope - `"applications"` (the default) or `"databases"`.
 		 * @returns The snapshots. Each one carries the `name` and `version_id` that
-		 * `snapshots.restore()` takes, and a signed download `url` that is valid for
-		 * 1 hour.
+		 * `snapshots.restore()` takes, and a signed download `url`. Listings are cached,
+		 * so a listed link can have as little as about 15 minutes left.
 		 * @throws {SquareCloudAPIError} 402 `UPGRADE_REQUIRED` when the account has no
 		 * active paid plan, 429 `RATE_LIMITED` after 3 calls in a minute, and 503
 		 * `SNAPSHOTS_UNAVAILABLE` when snapshot storage cannot answer (try again in
@@ -707,7 +722,10 @@ export class SquareCloudAPI {
 			this.request<ServiceStatus>("GET", "service/status", { raw: true }),
 	};
 
-	/** Generates text with Square Cloud AI, which follows the OpenAI chat completions format. */
+	/**
+	 * Generates text and typed decisions with Square Cloud AI. Chat follows the OpenAI
+	 * chat completions format.
+	 */
 	readonly ai = {
 		/**
 		 * Generates a chat completion.
@@ -722,12 +740,50 @@ export class SquareCloudAPI {
 		 * longer than 90 seconds.
 		 *
 		 * @remarks Available on the Standard plan and above, with an API key that has the
-		 * `ai:chat` scope. Streaming responses are not supported. The timeout of this
+		 * `ai:chat` scope. The API can stream a completion, but this SDK does not, so
+		 * `stream` is not part of {@link ChatRequest}. A request that sets it anyway gets
+		 * a stream the SDK cannot read, and throws `UNKNOWN_ERROR`. The timeout of this
 		 * call is never shorter than 120 seconds. You can retry `server_overloaded`
 		 * yourself, but the SDK does not, because the request is not idempotent.
 		 */
 		chat: (request: ChatRequest) =>
 			this.request<ChatCompletion>("POST", "ai/chat/completions", {
+				json: request,
+				raw: true,
+				floor: AI_MS,
+			}),
+		/**
+		 * Answers typed questions about some content, for classification, routing,
+		 * moderation, triage and scoring. Each answer is a value with its probabilities
+		 * instead of generated text, at a fraction of the cost of a chat completion.
+		 *
+		 * @param request - The content in `state` and up to 16 `questions` by name.
+		 * @returns One answer per question, by name, with its `confidence`.
+		 * @throws {SquareCloudAPIError} Errors from this call carry the lowercase OpenAI
+		 * code in `code`, like `chat()`. For example, 400 `invalid_state` or
+		 * `invalid_questions` for a malformed request, 400 `multimodal_not_supported`
+		 * for media in `state`, 403 `upgrade_required` on a plan without AI, and 429
+		 * `rate_limit_exceeded` when you reach your plan's limits.
+		 *
+		 * @remarks Available on the Standard plan and above, with an API key that has the
+		 * `ai:chat` scope. Decisions share your plan's token budget, concurrency and
+		 * delay between requests with `chat()`. The timeout of this call is never
+		 * shorter than 120 seconds.
+		 *
+		 * @example
+		 * ```ts
+		 * const { answers } = await api.ai.decide({
+		 *   state: "The checkout page crashes after paying.",
+		 *   questions: {
+		 *     is_bug: { type: "noul" },
+		 *     team: { type: "choice", criteria: { payments: "Payments", web: "Website" } },
+		 *   },
+		 * });
+		 * console.log(answers.is_bug.noul, answers.team.choice);
+		 * ```
+		 */
+		decide: (request: DecisionRequest) =>
+			this.request<Decision>("POST", "ai/decisions", {
 				json: request,
 				raw: true,
 				floor: AI_MS,
@@ -756,7 +812,10 @@ export class SquareCloudAPI {
 		 * @returns The new application's id, name, language and resources.
 		 * @throws {SquareCloudAPIError} `FILE_TOO_LARGE` with status 0 when the zip is
 		 * larger than 100 MB, before anything is sent. 400 `INSUFFICIENT_MEMORY` when
-		 * your plan does not have enough free memory for the application.
+		 * your plan does not have enough free memory for the application. 400
+		 * `UPLOAD_ABORTED` when the upload was cut off (send it again), and 503
+		 * `CLUSTER_MAINTENANCE_TRY_LATER` during maintenance (try again in a few
+		 * minutes).
 		 *
 		 * @example
 		 * ```ts
@@ -820,7 +879,8 @@ export class SquareCloudAPI {
 		 * snapshot is being restored (try again when it ends). Other refusals are also
 		 * 409 with only a code, such as `CONTAINER_TEMPORARILY_SUSPENDED`,
 		 * `CONTAINER_INSUFFICIENT_DISK_SPACE` or `ACTION_FAILED`, so check `code`
-		 * rather than `message`.
+		 * rather than `message`. 503 `ACTION_FAILED` means no answer came in time and
+		 * the application may have started, so check its status before you try again.
 		 *
 		 * @remarks The call waits for the application to start, so its timeout is
 		 * never shorter than 120 seconds.
@@ -835,7 +895,8 @@ export class SquareCloudAPI {
 		 * application is already stopped, and 409 `RESTORE_IN_PROGRESS` while a
 		 * snapshot is being restored (try again when it ends). Other refusals are also
 		 * 409 with only a code, such as `ACTION_FAILED`, so check `code` rather than
-		 * `message`.
+		 * `message`. 503 `ACTION_FAILED` means no answer came in time and the
+		 * application may have stopped, so check its status before you try again.
 		 *
 		 * @remarks The call waits for the application to stop, so its timeout is never
 		 * shorter than 120 seconds.
@@ -849,7 +910,9 @@ export class SquareCloudAPI {
 		 * @throws {SquareCloudAPIError} 409 `RESTORE_IN_PROGRESS` while a snapshot is
 		 * being restored (try again when it ends). Other refusals are also 409 with
 		 * only a code, such as `CONTAINER_TEMPORARILY_SUSPENDED` or `ACTION_FAILED`, so
-		 * check `code` rather than `message`.
+		 * check `code` rather than `message`. 503 `ACTION_FAILED` means no answer came
+		 * in time and the application may have restarted, so check its status before
+		 * you try again.
 		 *
 		 * @remarks The call waits for the application to restart, so its timeout is
 		 * never shorter than 120 seconds.
@@ -964,6 +1027,10 @@ export class SquareCloudAPI {
 		 * larger than 100 MB, before anything is sent. 403 `BLOCKED_PATH` when a
 		 * workspace Maintainer sends one of the application's restricted files, such
 		 * as an `.env` file or the configuration file.
+		 * @throws {SquareCloudAPIError} 409 `RESTORE_IN_PROGRESS` while a snapshot is
+		 * being restored (try again when it ends), 400 `UPLOAD_ABORTED` when the upload
+		 * was cut off (send it again), and 503 `CLUSTER_MAINTENANCE_TRY_LATER` during
+		 * maintenance (try again in a few minutes).
 		 */
 		commit: (
 			appId: string,
@@ -990,8 +1057,8 @@ export class SquareCloudAPI {
 			 *
 			 * @param appId - The application id (see {@link SquareCloudAPI.apps} for
 			 * workspace applications).
-			 * @param accessToken - A GitHub personal access token, or `"@"` to remove the
-			 * webhook.
+			 * @param accessToken - A GitHub personal access token of at most 255
+			 * characters, or `"@"` to remove the webhook.
 			 * @returns The webhook URL, or `""` after a removal.
 			 * @throws {SquareCloudAPIError} 400 `INVALID_ACCESS_TOKEN` when the token is
 			 * not a valid GitHub personal access token.
@@ -1067,6 +1134,9 @@ export class SquareCloudAPI {
 			 * @returns One timeline per deploy, each ordered from the oldest event to the
 			 * newest. A failed deploy ends in an event with `state: "error"` and a
 			 * `code`, plus a `message` when there are details.
+			 * @throws {SquareCloudAPIError} 403 `PERMISSION_DENIED` for a workspace
+			 * Viewer. The deploys of a shared application need the Manager role or
+			 * above.
 			 */
 			list: (appId: string) =>
 				this.request<DeployEvent[][]>("GET", `apps/${e(appId)}/deployments`),
@@ -1097,7 +1167,8 @@ export class SquareCloudAPI {
 			 *
 			 * @param appId - The application id (see {@link SquareCloudAPI.apps} for
 			 * workspace applications).
-			 * @returns An object that maps each variable name to its value.
+			 * @returns An object that maps each variable name to its value. A value can
+			 * span several lines, such as a PEM key that was quoted in the `.env` file.
 			 */
 			get: (appId: string) =>
 				this.request<EnvVars>("GET", `apps/${e(appId)}/envs`),
@@ -1111,7 +1182,9 @@ export class SquareCloudAPI {
 			 * without the `envs:read` scope gets back only the variables it sent.
 			 * @throws {SquareCloudAPIError} 400 `TOO_MANY_ENV_VARS` when the application
 			 * would have more than 256 variables, and 409 `ENV_BUSY` when another request
-			 * is changing the variables (try again in a moment).
+			 * is changing the variables (try again in a moment). 409
+			 * `ENV_FILE_UNPARSEABLE` when the application's `.env` file cannot be read,
+			 * for example because a quote is never closed. Fix it with `replace()`.
 			 */
 			set: (appId: string, envs: EnvVars) =>
 				this.request<EnvVars>("POST", `apps/${e(appId)}/envs`, {
@@ -1144,7 +1217,9 @@ export class SquareCloudAPI {
 			 * @returns The variables that remain. An API key without the `envs:read`
 			 * scope gets `{}`.
 			 * @throws {SquareCloudAPIError} 409 `ENV_BUSY` when another request is
-			 * changing the variables. Try again in a moment.
+			 * changing the variables (try again in a moment), and 409
+			 * `ENV_FILE_UNPARSEABLE` when the application's `.env` file cannot be read.
+			 * Fix it with `replace()`.
 			 */
 			delete: (appId: string, keys: string[]) =>
 				this.request<EnvVars>("DELETE", `apps/${e(appId)}/envs`, {
@@ -1157,7 +1232,9 @@ export class SquareCloudAPI {
 		 *
 		 * Paths are absolute, such as `"/src/index.js"`, and at most 256 characters
 		 * long. Listing or writing a path you have no access to throws 403
-		 * `BLOCKED_PATH`.
+		 * `BLOCKED_PATH`. A workspace Maintainer or a lower role does not see the
+		 * application's restricted files, such as every kind of `.env` file and the
+		 * configuration file, and gets 403 when it reaches for one.
 		 */
 		files: {
 			/**
@@ -1181,7 +1258,9 @@ export class SquareCloudAPI {
 			 * @param path - The path of the file.
 			 * @returns The file's bytes. Decode text with `new TextDecoder().decode()`.
 			 * @throws {SquareCloudAPIError} 404 `FILE_NOT_FOUND` when the file does not
-			 * exist, and 413 `FILE_TOO_LARGE` when it is larger than 10 MB.
+			 * exist, and 413 `FILE_TOO_LARGE` when it is larger than 10 MB. 429
+			 * `RATE_LIMITED` when too many reads run at once. That refusal clears as soon
+			 * as your other reads finish, so read a few files at a time.
 			 */
 			read: async (appId: string, path: string) =>
 				fromBase64(
@@ -1204,7 +1283,8 @@ export class SquareCloudAPI {
 			 * @param options.signal - Cancels the write.
 			 * @throws {SquareCloudAPIError} `FILE_TOO_LARGE` with status 0 when the content
 			 * is larger than 10 MB, before anything is sent. Upload larger files with
-			 * `apps.commit()`.
+			 * `apps.commit()`. 400 `SUBDOMAIN_REQUIRED` when you write a website's
+			 * configuration file without a `SUBDOMAIN`.
 			 *
 			 * @remarks Content larger than 1 MiB is sent like an upload, without a
 			 * timeout, so pass a `signal` if you need to cancel it.
@@ -1248,6 +1328,8 @@ export class SquareCloudAPI {
 			 * workspace applications).
 			 * @param path - The current path of the file.
 			 * @param to - The new path.
+			 * @throws {SquareCloudAPIError} 403 `PERMISSION_DENIED` when a workspace
+			 * Maintainer moves a directory that holds a restricted file.
 			 */
 			move: (appId: string, path: string, to: string) =>
 				this.request<void>("PATCH", `apps/${e(appId)}/files`, {
@@ -1259,6 +1341,8 @@ export class SquareCloudAPI {
 			 * @param appId - The application id (see {@link SquareCloudAPI.apps} for
 			 * workspace applications).
 			 * @param path - The path of the file.
+			 * @throws {SquareCloudAPIError} 403 `PERMISSION_DENIED` when a workspace
+			 * Maintainer deletes a directory that holds a restricted file.
 			 */
 			delete: (appId: string, path: string) =>
 				this.request<void>("DELETE", `apps/${e(appId)}/files`, {
@@ -1270,10 +1354,11 @@ export class SquareCloudAPI {
 		snapshots: this.snapshots("apps"),
 
 		/**
-		 * Reads the traffic of the application's website and manages its custom domain.
+		 * Reads the traffic of the application's website, manages its custom domain, and
+		 * lists the connections the application opens.
 		 *
-		 * These methods work only for websites. A time window runs from `start` to
-		 * `end`, each an ISO 8601 string or a `Date`. The API keeps 7 days of traffic,
+		 * Except for `outbound()`, these methods work only for websites. A time window
+		 * runs from `start` to `end`, each an ISO 8601 string or a `Date`. The API keeps 7 days of traffic,
 		 * so a window reaches back at most 7 days. `analytics()`, `errors()`, `logs()`
 		 * and `performance()` share a limit of 20 calls a minute for data that is not
 		 * cached, and past it they throw 429 `RATE_LIMITED`.
@@ -1376,7 +1461,9 @@ export class SquareCloudAPI {
 			 * @param appId - The application id (see {@link SquareCloudAPI.apps} for
 			 * workspace applications).
 			 * @returns The records, each with its `status`. A record that is not active
-			 * yet can carry up to 3 validation `errors`.
+			 * yet can carry up to 3 validation `errors`, and a TXT record shows what
+			 * public DNS holds in `observed`. The domain is ready when every record
+			 * without `fallback` or `optional` is `active`.
 			 * @throws {SquareCloudAPIError} 400 `NO_CUSTOM_DOMAIN` when the application
 			 * has no custom domain. Set one first with `setDomain()`.
 			 */
@@ -1390,13 +1477,16 @@ export class SquareCloudAPI {
 			 * @param domain - A fully qualified domain name, such as `"example.com"`, or
 			 * `"@"` to remove the custom domain.
 			 * @throws {SquareCloudAPIError} 403 `UPGRADE_REQUIRED` on plans other than
-			 * Standard, Pro and Enterprise. 400 `RESERVED_DOMAIN` for a Square Cloud
-			 * domain, and 409 `DOMAIN_ALREADY_EXISTS` when another account uses the
-			 * domain. 403 `LOAD_BALANCER_LIMIT_REACHED` when the domain is already on as
-			 * many of your applications as your plan allows.
+			 * Standard, Pro and Enterprise. 400 `NOT_A_WEBSITE` when the application is
+			 * not a website. 400 `RESERVED_DOMAIN` for a Square Cloud domain, and 409
+			 * `DOMAIN_ALREADY_EXISTS` when another account uses the domain. 403
+			 * `LOAD_BALANCER_LIMIT_REACHED` when the domain is already on as many of your
+			 * applications as your plan allows.
 			 *
 			 * @remarks Setting the same domain on several of your applications balances
-			 * traffic across them. See `apps.loadBalancers()`.
+			 * traffic across them. See `apps.loadBalancers()`. You can claim up to 10
+			 * domains new to Square Cloud every 5 minutes and 50 a day, and make up to 30
+			 * calls every 5 minutes in all.
 			 */
 			setDomain: (appId: string, domain: string) =>
 				this.request<void>("POST", `apps/${e(appId)}/network/custom`, {
@@ -1408,17 +1498,45 @@ export class SquareCloudAPI {
 			 *
 			 * @param appId - The application id (see {@link SquareCloudAPI.apps} for
 			 * workspace applications).
+			 * @throws {SquareCloudAPIError} 400 `NO_DOMAIN` when the application has no
+			 * domain.
 			 */
 			purgeCache: (appId: string) =>
 				this.request<void>("POST", `apps/${e(appId)}/network/purge_cache`),
+			/**
+			 * Lists the hosts the application connected to in the last 15 minutes, with
+			 * the connections, the estimated request rate and the bytes sent to each.
+			 *
+			 * It works for every application, not only websites, and is the other
+			 * direction of `logs()`, which lists the requests the application received.
+			 *
+			 * @param appId - The application id (see {@link SquareCloudAPI.apps} for
+			 * workspace applications).
+			 * @returns The window, up to 64 hosts with the rest counted in `other`, and
+			 * the new connections per minute. A stopped application has no hosts.
+			 * @throws {SquareCloudAPIError} 409 `OUTBOUND_UNAVAILABLE` when connection
+			 * capture is off for the application, and 500 `OUTBOUND_FAILED` when the
+			 * connections could not be read.
+			 *
+			 * @remarks You can call this up to 10 times a minute for each application. A
+			 * shared application needs the workspace Manager role or above.
+			 */
+			outbound: (appId: string) =>
+				this.request<OutboundConnections>(
+					"GET",
+					`apps/${e(appId)}/network/outbound`,
+				),
 		},
 	};
 
 	/**
 	 * Creates, controls and inspects your databases.
 	 *
-	 * A call for a database that does not exist throws a {@link SquareCloudAPIError}
-	 * with 404 `DATABASE_NOT_FOUND`.
+	 * Every database id in this group can also be a composite id,
+	 * `<databaseId>-<workspaceId>`, to act on a database that someone shared with you
+	 * through a workspace. What a member can do depends on their role, and `update()`
+	 * and `delete()` stay with the owner. A call for a database that does not exist
+	 * throws a {@link SquareCloudAPIError} with 404 `DATABASE_NOT_FOUND`.
 	 */
 	readonly databases = {
 		/**
@@ -1430,8 +1548,8 @@ export class SquareCloudAPI {
 		 * password now, because only this call and `resetCredentials()` return it.
 		 * @throws {SquareCloudAPIError} 403 `UPGRADE_REQUIRED` on plans other than
 		 * Standard, Pro and Enterprise. 400 `INVALID_MEMORY` when `memory` is not a
-		 * whole number of MB, and 400 `INSUFFICIENT_MEMORY` when your plan does not
-		 * have enough free memory.
+		 * whole number of MB of at most 32768, and 400 `INSUFFICIENT_MEMORY` when your
+		 * plan does not have enough free memory.
 		 *
 		 * @remarks The call waits for the database to be created, so its timeout is
 		 * never shorter than 120 seconds.
@@ -1455,17 +1573,25 @@ export class SquareCloudAPI {
 		/**
 		 * Returns the database's name, engine, memory, port and owner.
 		 *
-		 * @param databaseId - The database id.
+		 * @param databaseId - The database id (see {@link SquareCloudAPI.databases} for
+		 * workspace databases).
+		 * @returns The database. A workspace Viewer or Manager gets it without `port`.
 		 */
 		get: (databaseId: string) =>
 			this.request<Database>("GET", `databases/${e(databaseId)}`),
 		/**
 		 * Renames the database or changes its memory.
 		 *
-		 * @param databaseId - The database id.
+		 * @param databaseId - The database id. Only the owner can update a database.
 		 * @param changes - The new `name`, the new `ram` in MB, or both.
 		 * @throws {SquareCloudAPIError} 400 `NO_UPDATE_DATA` when `changes` has neither
-		 * field.
+		 * field, and 400 `INVALID_MEMORY` when `ram` is under the engine's minimum or
+		 * over 32768. 409 `RESTORE_IN_PROGRESS` or `UPGRADE_IN_PROGRESS` while a
+		 * snapshot is being restored or the engine is being upgraded. Try again when
+		 * it ends.
+		 *
+		 * @remarks A new `ram` restarts PostgreSQL, MySQL and Redis, which drops their
+		 * connections. MongoDB is resized without a restart.
 		 */
 		update: (databaseId: string, changes: DatabaseUpdate) =>
 			this.request<void>("PATCH", `databases/${e(databaseId)}`, {
@@ -1474,9 +1600,10 @@ export class SquareCloudAPI {
 		/**
 		 * Deletes the database.
 		 *
-		 * @param databaseId - The database id.
-		 * @throws {SquareCloudAPIError} 409 `RESTORE_IN_PROGRESS` while a snapshot is
-		 * being restored. Try again when it ends.
+		 * @param databaseId - The database id. Only the owner can delete a database.
+		 * @throws {SquareCloudAPIError} 409 `RESTORE_IN_PROGRESS` or
+		 * `UPGRADE_IN_PROGRESS` while a snapshot is being restored or the engine is
+		 * being upgraded. Try again when it ends.
 		 */
 		delete: (databaseId: string) =>
 			this.request<void>("DELETE", `databases/${e(databaseId)}`),
@@ -1488,6 +1615,8 @@ export class SquareCloudAPI {
 		 * database is already running, and 409 `RESTORE_IN_PROGRESS` while a snapshot
 		 * is being restored (try again when it ends). Other refusals are also 409 with
 		 * only a code, such as `ACTION_FAILED`, so check `code` rather than `message`.
+		 * 503 `ACTION_FAILED` means no answer came in time and the database may have
+		 * started, so check its status before you try again.
 		 *
 		 * @remarks The call waits for the database to start, so its timeout is never
 		 * shorter than 120 seconds.
@@ -1501,6 +1630,8 @@ export class SquareCloudAPI {
 		 * database is already stopped, and 409 `RESTORE_IN_PROGRESS` while a snapshot
 		 * is being restored (try again when it ends). Other refusals are also 409 with
 		 * only a code, such as `ACTION_FAILED`, so check `code` rather than `message`.
+		 * 503 `ACTION_FAILED` means no answer came in time and the database may have
+		 * stopped, so check its status before you try again.
 		 *
 		 * @remarks The call waits for the database to stop, so its timeout is never
 		 * shorter than 120 seconds.
@@ -1538,10 +1669,17 @@ export class SquareCloudAPI {
 		 * Returns whether each of your databases is running, with its CPU and memory
 		 * usage.
 		 *
+		 * @param options.workspaceId - List only the databases shared in this
+		 * workspace.
 		 * @returns One item per database. `cpu` and `ram` are present only while the
 		 * database runs.
+		 * @throws {SquareCloudAPIError} 404 `WORKSPACE_NOT_FOUND` when no workspace has
+		 * the id in `workspaceId`.
 		 */
-		statusAll: () => this.request<StatusListItem[]>("GET", "databases/status"),
+		statusAll: ({ workspaceId }: { workspaceId?: string } = {}) =>
+			this.request<StatusListItem[]>("GET", "databases/status", {
+				query: { workspaceId },
+			}),
 		/**
 		 * Returns the database's TLS certificate and private key, which clients need to
 		 * connect over TLS.
@@ -1567,7 +1705,13 @@ export class SquareCloudAPI {
 		 * @returns The new password, or `""` for a certificate. Get the new certificate
 		 * with `certificate()`.
 		 * @throws {SquareCloudAPIError} 400 `DATABASE_NOT_RUNNING` when the database is
-		 * stopped. Start it first.
+		 * stopped. Start it first. 409 `RESTORE_IN_PROGRESS` or `UPGRADE_IN_PROGRESS`
+		 * while a snapshot is being restored or the engine is being upgraded.
+		 *
+		 * @remarks A new certificate restarts the database, which can take up to 30
+		 * seconds, so the timeout of this call is never shorter than 120 seconds. A new
+		 * password restarts Redis and drops its connections. MySQL, PostgreSQL and
+		 * MongoDB keep the connections that are already open with the old password.
 		 */
 		resetCredentials: async (
 			databaseId: string,
@@ -1577,7 +1721,7 @@ export class SquareCloudAPI {
 				await this.request<{ password?: string } | undefined>(
 					"POST",
 					`databases/${e(databaseId)}/credentials/reset`,
-					{ json: { reset } },
+					{ json: { reset }, floor: SLOW_MS },
 				)
 			)?.password ?? "",
 
@@ -1586,8 +1730,8 @@ export class SquareCloudAPI {
 	};
 
 	/**
-	 * Creates and manages workspaces, which share your applications with other Square
-	 * Cloud users.
+	 * Creates and manages workspaces, which share your applications and databases with
+	 * other Square Cloud users.
 	 *
 	 * A call for a workspace that does not exist throws a {@link SquareCloudAPIError}
 	 * with 404 `WORKSPACE_NOT_FOUND`.
@@ -1607,15 +1751,35 @@ export class SquareCloudAPI {
 			this.request<WorkspaceCreated>("POST", "workspaces", {
 				json: { name },
 			}),
-		/** Lists the workspaces you own or belong to, with their members and applications. */
+		/**
+		 * Lists the workspaces you own or belong to, with their members, applications
+		 * and databases.
+		 */
 		list: () => this.request<Workspace[]>("GET", "workspaces"),
 		/**
-		 * Returns a workspace you own or belong to, with its members and applications.
+		 * Returns a workspace you own or belong to, with its members, applications and
+		 * databases, and what the owner's plan gives the members.
 		 *
 		 * @param workspaceId - The workspace id.
 		 */
 		get: (workspaceId: string) =>
 			this.request<Workspace>("GET", `workspaces/${e(workspaceId)}`),
+		/**
+		 * Renames a workspace you own, or changes its icon.
+		 *
+		 * @param workspaceId - The workspace id.
+		 * @param changes - The new `name`, the new `icon` (or `null` to remove it), or
+		 * both.
+		 * @returns The workspace's id, name and icon after the change.
+		 * @throws {SquareCloudAPIError} 400 `INVALID_NAME` or `INVALID_ICON` when a value
+		 * is not accepted, and 400 `INVALID_INPUT` when `changes` has neither field.
+		 *
+		 * @remarks You can update a workspace once every 10 seconds.
+		 */
+		update: (workspaceId: string, changes: WorkspaceUpdate) =>
+			this.request<WorkspaceUpdated>("PATCH", "workspaces", {
+				json: { workspaceId, ...changes },
+			}),
 		/**
 		 * Deletes a workspace you own.
 		 *
@@ -1635,7 +1799,15 @@ export class SquareCloudAPI {
 				json: { workspaceId },
 			}),
 
-		/** Adds, updates and removes the members of a workspace you own. */
+		/**
+		 * Adds, updates and removes the members of a workspace you own.
+		 *
+		 * An API key that adds a member or changes a role must hold the scopes the role
+		 * grants, such as the environment variable and snapshot scopes for `maintain`
+		 * and the database scopes when the workspace shares databases. Otherwise the
+		 * call throws 403 `SCOPE_NOT_GRANTABLE`. A member whose access has expired is no
+		 * longer part of the workspace.
+		 */
 		members: {
 			/**
 			 * Adds a user to the workspace with the invite code they generated.
@@ -1644,28 +1816,59 @@ export class SquareCloudAPI {
 			 * @param code - The user's invite code, from their `inviteCode()`. It is
 			 * valid for 5 minutes.
 			 * @param group - The member's role.
+			 * @param options.expiresAt - When the member's access ends, as a date such as
+			 * `"2026-12-31"` (midnight UTC), a date and time with its time zone, or a
+			 * `Date`. It must be in the future and at most 365 days ahead. By default,
+			 * access does not expire.
 			 * @throws {SquareCloudAPIError} 400 `INVALID_CODE` when the code is wrong or
 			 * has expired, 400 `MEMBER_ALREADY_ADDED` when the user is already a member,
 			 * and 400 `MEMBERS_LIMIT_REACHED` when the workspace has as many members as
-			 * your plan allows.
+			 * your plan allows. 400 `INVALID_EXPIRES_AT` when `expiresAt` is not
+			 * accepted.
 			 */
-			add: (workspaceId: string, code: string, group: WorkspaceGroup) =>
+			add: (
+				workspaceId: string,
+				code: string,
+				group: WorkspaceGroup,
+				{ expiresAt }: { expiresAt?: DateInput } = {},
+			) =>
 				this.request<void>("POST", "workspaces/members", {
-					json: { workspaceId, code, group },
+					json: { workspaceId, code, group, expires_at: expiresAt },
 				}),
 			/**
-			 * Changes a member's role.
+			 * Changes a member's role, access deadline or alerts.
 			 *
 			 * @param workspaceId - The workspace id.
 			 * @param memberId - The member's user id, from the workspace's `members`.
-			 * @param group - The new role.
+			 * @param changes - The new role, or an object with any of the new `group`,
+			 * `expiresAt` (`null` removes the deadline) and `alerts`. Only the fields you
+			 * pass change. A member can call this on themselves with only
+			 * `{ alerts: false }`.
 			 * @throws {SquareCloudAPIError} 404 `MEMBER_NOT_FOUND` when the user is not a
-			 * member, and 400 `CANNOT_EDIT_OWNER` for the workspace owner.
+			 * member, 400 `CANNOT_EDIT_OWNER` for the workspace owner, and 400
+			 * `INVALID_EXPIRES_AT` when `expiresAt` is not accepted.
+			 *
+			 * @example
+			 * ```ts
+			 * await api.workspaces.members.update(workspaceId, memberId, "maintain");
+			 * await api.workspaces.members.update(workspaceId, memberId, {
+			 *   expiresAt: "2026-12-31",
+			 *   alerts: true,
+			 * });
+			 * ```
 			 */
-			update: (workspaceId: string, memberId: string, group: WorkspaceGroup) =>
-				this.request<void>("PATCH", "workspaces/members", {
-					json: { workspaceId, memberId, group },
-				}),
+			update: (
+				workspaceId: string,
+				memberId: string,
+				changes: WorkspaceGroup | WorkspaceMemberUpdate,
+			) => {
+				const { group, expiresAt, alerts }: WorkspaceMemberUpdate =
+					typeof changes === "string" ? { group: changes } : changes;
+				// Absent fields are left out of the JSON, and a Date is sent as ISO 8601
+				return this.request<void>("PATCH", "workspaces/members", {
+					json: { workspaceId, memberId, group, expires_at: expiresAt, alerts },
+				});
+			},
 			/**
 			 * Removes a member from the workspace.
 			 *
@@ -1697,20 +1900,25 @@ export class SquareCloudAPI {
 		/** Shares your applications in a workspace you own, or stops sharing them. */
 		apps: {
 			/**
-			 * Shares one of your applications in the workspace.
+			 * Shares one or more of your applications in the workspace.
 			 *
 			 * @param workspaceId - The workspace id.
-			 * @param appId - The id of an application you own.
+			 * @param appIds - The id of an application you own, or a list of 1 to 20 ids.
+			 * A list is shared all or nothing.
 			 * @throws {SquareCloudAPIError} 400 `APP_ALREADY_IN_WORKSPACE` when the
-			 * application is already shared there, and 400 `APPLICATIONS_LIMIT_REACHED`
-			 * when the workspace has reached its limit of applications.
+			 * applications are already shared there, 400 `APPLICATIONS_LIMIT_REACHED`
+			 * when the workspace has reached its limit of applications, and 400
+			 * `INVALID_APP_IDS` when the list is empty or too long.
 			 *
 			 * @remarks Members then reach the application through the composite id
-			 * `<appId>-<workspaceId>` (see {@link SquareCloudAPI.apps}).
+			 * `<appId>-<workspaceId>` (see {@link SquareCloudAPI.apps}). You can share
+			 * up to 10 times every 30 seconds.
 			 */
-			add: (workspaceId: string, appId: string) =>
+			add: (workspaceId: string, appIds: string | string[]) =>
 				this.request<void>("POST", "workspaces/applications", {
-					json: { workspaceId, appId },
+					json: Array.isArray(appIds)
+						? { workspaceId, appIds }
+						: { workspaceId, appId: appIds },
 				}),
 			/**
 			 * Stops sharing an application in the workspace.
@@ -1721,6 +1929,44 @@ export class SquareCloudAPI {
 			remove: (workspaceId: string, appId: string) =>
 				this.request<void>("DELETE", "workspaces/applications", {
 					json: { workspaceId, appId },
+				}),
+		},
+
+		/** Shares your databases in a workspace you own, or stops sharing them. */
+		databases: {
+			/**
+			 * Shares one or more of your databases in the workspace.
+			 *
+			 * @param workspaceId - The workspace id.
+			 * @param databaseIds - The id of a database you own, or a list of 1 to 20 ids.
+			 * A list is shared all or nothing.
+			 * @throws {SquareCloudAPIError} 400 `DATABASE_ALREADY_IN_WORKSPACE` when the
+			 * databases are already shared there, 400 `DATABASES_LIMIT_REACHED` when the
+			 * workspace already shares 100 databases, and 400 `INVALID_DATABASE_IDS` when
+			 * the list is empty or too long. 403 `SCOPE_NOT_GRANTABLE` when your API key
+			 * lacks the database scopes the members' roles would gain.
+			 *
+			 * @remarks Members then reach the database through the composite id
+			 * `<databaseId>-<workspaceId>` (see {@link SquareCloudAPI.databases}). You
+			 * can share up to 10 times every 30 seconds.
+			 */
+			add: (workspaceId: string, databaseIds: string | string[]) =>
+				this.request<void>("POST", "workspaces/databases", {
+					json: Array.isArray(databaseIds)
+						? { workspaceId, databaseIds }
+						: { workspaceId, databaseId: databaseIds },
+				}),
+			/**
+			 * Stops sharing a database in the workspace.
+			 *
+			 * @param workspaceId - The workspace id.
+			 * @param databaseId - The id of the shared database.
+			 * @throws {SquareCloudAPIError} 400 `DATABASE_NOT_FOUND` when the database is
+			 * not shared in the workspace.
+			 */
+			remove: (workspaceId: string, databaseId: string) =>
+				this.request<void>("DELETE", "workspaces/databases", {
+					json: { workspaceId, databaseId },
 				}),
 		},
 	};

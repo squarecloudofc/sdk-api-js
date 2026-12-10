@@ -52,7 +52,7 @@ const { app: repo } = await api.apps.deploys.current(appId); // {} when nothing 
 console.log(repo?.name ?? "no GitHub App link");
 await api.apps.deploys.unlinkGithubApp(appId);
 
-// ─── Network: websites only ───────────────────────────────────────────────────
+// ─── Network: traffic and domains, for websites ──────────────────────────────
 const end = new Date();
 const start = new Date(end.getTime() - 24 * 3600 * 1000);
 const analytics = await api.apps.network.analytics(appId, start, end, {
@@ -67,7 +67,19 @@ console.log(
 );
 console.log(analytics?.visits.length ?? "no traffic in this window");
 await api.apps.network.setDomain(appId, "example.com");
+// Ready once every record is active, except the `fallback` and `optional` ones
+const records = await api.apps.network.dns(appId);
+console.log(
+	records.every((r) => r.fallback || r.optional || r.status === "active"),
+);
 await api.apps.network.purgeCache(appId);
+
+// ─── Outbound: the hosts any application connected to in the last 15 minutes ──
+const { hosts, other } = await api.apps.network.outbound(appId);
+for (const host of hosts) {
+	console.log(host.host, host.platform ?? "", host.connections);
+}
+console.log(`and ${other.hosts} more hosts`);
 
 // ─── Errors: one class, with the API's own explanation ───────────────────────
 try {

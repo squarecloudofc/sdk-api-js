@@ -14,6 +14,9 @@ import type {
 	DatabaseCreate,
 	DatabaseCreated,
 	DatabaseUpdate,
+	Decision,
+	DecisionAnswer,
+	DecisionRequest,
 	DeployCurrent,
 	DeployEvent,
 	DNSRecord,
@@ -26,6 +29,7 @@ import type {
 	NetworkErrors,
 	NetworkLog,
 	NetworkPerformance,
+	OutboundConnections,
 	RuntimeStats,
 	ServiceComponent,
 	ServiceIncident,
@@ -39,6 +43,8 @@ import type {
 	Workspace,
 	WorkspaceCreated,
 	WorkspaceGroup,
+	WorkspaceUpdate,
+	WorkspaceUpdated,
 } from "../src/index.ts";
 import { mock } from "./helpers.ts";
 
@@ -65,6 +71,18 @@ const operations = Object.entries(spec.paths).flatMap(([template, item]) =>
 
 const A = "0123456789abcdef0123456789abcdef";
 const W = "fedcba9876543214a987654321fedcba";
+const B = "abcdef0123456789abcdef0123456789";
+const decision: DecisionRequest = {
+	state: "The checkout page crashes after paying.",
+	questions: {
+		is_bug: { type: "noul" },
+		team: {
+			type: "choice",
+			criteria: { payments: "Payments", frontend: "Frontend" },
+		},
+		severity: { type: "score", criteria: ["low", "medium", "high"] },
+	},
+};
 const start = new Date("2026-09-01T00:00:00Z");
 const end = "2026-09-02T00:00:00Z";
 const none = () => undefined;
@@ -98,10 +116,20 @@ const cases: Record<string, Case> = {
 		(api) =>
 			api.ai.chat({
 				model: "x",
-				messages: [{ role: "user", content: "hi" }],
+				messages: [
+					{ role: "system", content: "Be brief." },
+					{ role: "user", content: [{ type: "text", text: "hi" }] },
+				],
 				max_completion_tokens: 5,
 				max_tokens: 5,
+				stop: ["\n\n"],
+				reasoning_effort: "low",
 			}),
+		(body) => body,
+	],
+	"ai.decide": [
+		"POST /v2/ai/decisions",
+		(api) => api.ai.decide(decision),
 		(body) => body,
 	],
 	"apps.create": [
@@ -278,6 +306,10 @@ const cases: Record<string, Case> = {
 		(api) => api.apps.network.purgeCache(A),
 		none,
 	],
+	"apps.network.outbound": [
+		"GET /v2/apps/{appId}/network/outbound",
+		(api) => api.apps.network.outbound(`${A}-${W}`),
+	],
 	"databases.create": [
 		"POST /v2/databases",
 		(api) =>
@@ -322,7 +354,7 @@ const cases: Record<string, Case> = {
 	],
 	"databases.statusAll": [
 		"GET /v2/databases/status",
-		(api) => api.databases.statusAll(),
+		(api) => api.databases.statusAll({ workspaceId: W }),
 	],
 	"databases.certificate": [
 		"GET /v2/databases/{databaseId}/credentials/certificate",
@@ -364,6 +396,14 @@ const cases: Record<string, Case> = {
 		"GET /v2/workspaces/{workspaceId}",
 		(api) => api.workspaces.get(W),
 	],
+	"workspaces.update": [
+		"PATCH /v2/workspaces",
+		(api) =>
+			api.workspaces.update(W, {
+				name: "Acme",
+				icon: { name: "rocket", color: "teal" },
+			}),
+	],
 	"workspaces.delete": [
 		"DELETE /v2/workspaces",
 		(api) => api.workspaces.delete(W),
@@ -376,12 +416,20 @@ const cases: Record<string, Case> = {
 	],
 	"workspaces.members.add": [
 		"POST /v2/workspaces/members",
-		(api) => api.workspaces.members.add(W, "invite", "admin"),
+		(api) =>
+			api.workspaces.members.add(W, "invite", "admin", {
+				expiresAt: "2026-12-31",
+			}),
 		none,
 	],
 	"workspaces.members.update": [
 		"PATCH /v2/workspaces/members",
-		(api) => api.workspaces.members.update(W, "user1", "view"),
+		(api) =>
+			api.workspaces.members.update(W, "user1", {
+				group: "view",
+				expiresAt: null,
+				alerts: false,
+			}),
 		none,
 	],
 	"workspaces.members.remove": [
@@ -396,12 +444,22 @@ const cases: Record<string, Case> = {
 	],
 	"workspaces.apps.add": [
 		"POST /v2/workspaces/applications",
-		(api) => api.workspaces.apps.add(W, A),
+		(api) => api.workspaces.apps.add(W, [A, B]),
 		none,
 	],
 	"workspaces.apps.remove": [
 		"DELETE /v2/workspaces/applications",
 		(api) => api.workspaces.apps.remove(W, A),
+		none,
+	],
+	"workspaces.databases.add": [
+		"POST /v2/workspaces/databases",
+		(api) => api.workspaces.databases.add(W, [A, B]),
+		none,
+	],
+	"workspaces.databases.remove": [
+		"DELETE /v2/workspaces/databases",
+		(api) => api.workspaces.databases.remove(W, A),
 		none,
 	],
 };
@@ -437,23 +495,43 @@ const bodies: Record<string, unknown> = {
 		versionId: "v".repeat(32),
 	},
 	"workspaces.create": { name: "team" },
+	"workspaces.update": {
+		workspaceId: W,
+		name: "Acme",
+		icon: { name: "rocket", color: "teal" },
+	},
 	"workspaces.delete": { workspaceId: W },
 	"workspaces.leave": { workspaceId: W },
-	"workspaces.members.add": { workspaceId: W, code: "invite", group: "admin" },
+	"workspaces.members.add": {
+		workspaceId: W,
+		code: "invite",
+		group: "admin",
+		expires_at: "2026-12-31",
+	},
 	"workspaces.members.update": {
 		workspaceId: W,
 		memberId: "user1",
 		group: "view",
+		expires_at: null,
+		alerts: false,
 	},
 	"workspaces.members.remove": { workspaceId: W, memberId: "user1" },
-	"workspaces.apps.add": { workspaceId: W, appId: A },
+	"workspaces.apps.add": { workspaceId: W, appIds: [A, B] },
 	"workspaces.apps.remove": { workspaceId: W, appId: A },
+	"workspaces.databases.add": { workspaceId: W, databaseIds: [A, B] },
+	"workspaces.databases.remove": { workspaceId: W, databaseId: A },
 	"ai.chat": {
 		model: "x",
-		messages: [{ role: "user", content: "hi" }],
+		messages: [
+			{ role: "system", content: "Be brief." },
+			{ role: "user", content: [{ type: "text", text: "hi" }] },
+		],
 		max_completion_tokens: 5,
 		max_tokens: 5,
+		stop: ["\n\n"],
+		reasoning_effort: "low",
 	},
+	"ai.decide": decision,
 };
 
 /** The exact query each case must send (none when absent), so arguments reach the wire. */
@@ -481,6 +559,7 @@ const queries: Record<string, Record<string, string>> = {
 	"apps.network.performance": { start: "2026-09-01T00:00:00.000Z", end },
 	"databases.status": { rawData: "true" },
 	"databases.metrics": { range: "7d" },
+	"databases.statusAll": { workspaceId: W },
 };
 
 /** Whether `value` fits `schema`: type, enum, bounds, items, properties, oneOf (no patterns). */
@@ -647,8 +726,8 @@ test("every public operation matches the pinned spec and decodes its 2xx example
 	const relevant = operations
 		.map((o) => o.key)
 		.filter((key) => !NOT_FOR_SDKS.includes(key));
-	assert.equal(spec.info.version, "14.54.0");
-	assert.equal(relevant.length, 69);
+	assert.equal(spec.info.version, "14.82.8");
+	assert.equal(relevant.length, 74);
 	assert.deepEqual([...covered].sort(), relevant.sort());
 });
 
@@ -680,7 +759,7 @@ test("every documented 4xx/5xx example rejects with its (status, code)", async (
 			});
 		}
 	}
-	assert.equal(count, 732, "documented error examples");
+	assert.equal(count, 815, "documented error examples");
 });
 
 test("snapshot create: a 200 with an empty response is not pending", async () => {
@@ -703,12 +782,38 @@ test("ErrorCode names every code of the spec's ErrorCode enum", () => {
 	);
 	// Listed in the enum, but only an internal (non-public) route sends them
 	const internal = ["SUBDOMAIN_TAKEN", "DEPLOY_FAILED"];
-	const missing = (spec.components.schemas.ErrorCode.enum as string[]).filter(
+	const codes = spec.components.schemas.ErrorCode.enum as string[];
+	assert.equal(codes.length, 163, "codes in the pinned ErrorCode enum");
+	const missing = codes.filter(
 		(code) => !internal.includes(code) && !source.includes(`| "${code}"`),
 	);
 	assert.deepEqual(missing, [], "codes missing from ErrorCode");
 	for (const code of internal) assert.ok(!source.includes(`"${code}"`), code);
 	assert.ok(!source.includes('"APIKEY_EXPIRED"'), "APIKEY_EXPIRED was removed");
+	// The API stopped sending these: they stay, deprecated, so callers keep compiling
+	for (const code of ["UPLOAD_BUSY", "STORAGE_UPLOAD_FAILED"]) {
+		assert.ok(!codes.includes(code), `${code} left the enum`);
+		assert.match(
+			source,
+			new RegExp(`@deprecated[^\\n]*\\n\\t\\| "${code}"`),
+			`${code} is kept and marked deprecated`,
+		);
+	}
+});
+
+test("Database.port is absent for a workspace member below Maintainer", async () => {
+	const get = operations.find(
+		(o) => o.key === "GET /v2/databases/{databaseId}",
+	)?.op;
+	const [[, , body]] = examples(get);
+	const { port, ...shared } = body.response;
+	assert.equal(typeof port, "number", "the owner's example carries a port");
+	const { api } = mock(
+		() => new Response(JSON.stringify({ status: "success", response: shared })),
+	);
+	const database = await api.databases.get(`${A}-${W}`);
+	assert.deepEqual(database, shared);
+	assert.equal(database.port, undefined);
 });
 
 test("the cases call every public operation of the client", () => {
@@ -857,6 +962,16 @@ matches<
 matches<DNSRecord[], Res<"/v2/apps/{appId}/network/dns", "get">>(true);
 matches<DatabaseCreated, Res<"/v2/databases", "post">>(true);
 matches<Database, Res<"/v2/databases/{databaseId}", "get">>(true);
+// A Viewer or Manager of a workspace gets the database without `port`
+fits<Database>({
+	id: "",
+	name: "",
+	owner: "",
+	cluster: "",
+	ram: 512,
+	type: "redis",
+	created_at: "",
+});
 matches<
 	{ password?: string } | undefined,
 	Res<"/v2/databases/{databaseId}/credentials/reset", "post">
@@ -866,21 +981,42 @@ matches<
 	Full<Res<"/v2/databases/{databaseId}/credentials/certificate", "get">>
 >(true);
 matches<WorkspaceCreated, Full<Res<"/v2/workspaces", "post">>>(true);
-matches<Workspace[], Res<"/v2/workspaces", "get">>(true);
-matches<Workspace, Res<"/v2/workspaces/{workspaceId}", "get">>(true);
+/** The spec leaves both icon fields optional, but the API sends both or no icon. */
+type WithIcon<T> = T extends { icon?: infer I }
+	? Omit<T, "icon"> & { icon?: Full<NonNullable<I>> }
+	: T;
+matches<Workspace[], WithIcon<Res<"/v2/workspaces", "get">[number]>[]>(true);
+matches<Workspace, WithIcon<Res<"/v2/workspaces/{workspaceId}", "get">>>(true);
 matches<{ code: string }, Full<Res<"/v2/workspaces/members/code", "get">>>(
 	true,
 );
-
-// The spec types tool_calls/tools items as empty objects (no properties): compare the rest
-type NoTools<T> = Omit<T, "messages" | "tools">;
-fits<NoTools<Req<"/v2/ai/chat/completions", "post">>>(
-	spec_<NoTools<ChatRequest>>(),
+matches<WorkspaceUpdated, Full<Res<"/v2/workspaces", "patch">>>(true);
+matches<OutboundConnections, Res<"/v2/apps/{appId}/network/outbound", "get">>(
+	true,
 );
-// ...and drops no request key of the spec (streaming is not supported)
+// The example-derived schema types each answer's `type` as a plain string, while the
+// spec's description names its four values: compare everything else
+type Decided = Full<Body<"/v2/ai/decisions", "post">>;
+type Each<T> = T extends unknown ? Omit<T, "type"> : never;
+matches<Omit<Decision, "answers">, Omit<Decided, "answers">>(true);
+matches<
+	Omit<DecisionAnswer, "type">,
+	Each<Decided["answers"][keyof Decided["answers"]]>
+>(true);
+
+// The spec types tool_calls/tools items as empty objects (no properties), and `stop` as
+// tuples of at most 4 (the SDK takes any array and the API refuses more): compare the rest
+type NoTools<T> = Omit<T, "messages" | "tools">;
+fits<Omit<NoTools<Req<"/v2/ai/chat/completions", "post">>, "stop">>(
+	spec_<Omit<NoTools<ChatRequest>, "stop">>(),
+);
+// ...and drops no request key of the spec (the SDK does not stream)
 matches<
 	NoTools<ChatRequest>,
-	Omit<NoTools<Req<"/v2/ai/chat/completions", "post">>, "stream">
+	Omit<
+		NoTools<Req<"/v2/ai/chat/completions", "post">>,
+		"stream" | "stream_options"
+	>
 >(true);
 fits<Req<"/v2/ai/chat/completions", "post">["messages"][number]["role"]>(
 	spec_<ChatRequest["messages"][number]["role"]>(),
@@ -892,3 +1028,11 @@ fits<Req<"/v2/apps/{appId}/deploy/github-app", "post">>({
 });
 fits<Req<"/v2/databases/{databaseId}", "patch">>(spec_<DatabaseUpdate>());
 fits<Req<"/v2/workspaces/members", "post">["group"]>(spec_<WorkspaceGroup>());
+// Every request the spec allows is one the SDK can send
+fits<DecisionRequest>(spec_<Omit<Req<"/v2/ai/decisions", "post">, "model">>());
+fits<WorkspaceUpdate>(
+	spec_<Omit<Req<"/v2/workspaces", "patch">, "workspaceId">>(),
+);
+matches<WorkspaceUpdate, Omit<Req<"/v2/workspaces", "patch">, "workspaceId">>(
+	true,
+);

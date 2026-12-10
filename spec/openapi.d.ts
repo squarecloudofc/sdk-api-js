@@ -17,13 +17,35 @@ export interface paths {
          * Create a chat completion
          * @description OpenAI-compatible chat completions endpoint. Point any OpenAI SDK at baseURL `https://api.squarecloud.app/v2/ai` using your account API key, and call `chat.completions.create`.
          *
-         *     Available on Standard, Pro and Enterprise plans. Each plan bounds requests per day, concurrency, pacing between requests and context/output size (Standard: 2.5M tokens/day and 10M/week, 1,000 requests/day, 16k in / 4k out, 1 concurrent, 5s between requests. Pro: 5M tokens/day and 20M/week, 5,000 requests/day, 24k / 6k, 1 concurrent, 2s. Enterprise: 10M to 20M tokens/day by plan size and 4x that per week, unlimited requests, 32k / 8k, 2 concurrent, no delay). These gateway token limits are separate from the dashboard assistant. Each plan also has a daily fair-use allowance on the gateway sized for moderate use (Pro 2x and Enterprise 5x the base allowance). Daily limits reset at 00:00 UTC, weekly ones on Monday at 00:00 UTC.
+         *     Available on Standard, Pro and Enterprise plans. Each plan bounds tokens, concurrency, pacing between requests and context/output size (Standard: 2.5M tokens/day and 10M/week, 64k in / 6k out, 4 concurrent, 1s between requests. Pro: 5M tokens/day and 20M/week, 128k / 8k, 8 concurrent, no delay. Enterprise: 10M to 20M tokens/day by plan size and 4x that per week, 256k / 12k, 16 concurrent, no delay). There is no daily request limit. These gateway token limits are separate from the dashboard assistant. Each plan also has a daily fair-use allowance on the gateway sized for moderate use (Pro 2x and Enterprise 5x the base allowance). Daily limits reset at 00:00 UTC, weekly ones on Monday at 00:00 UTC.
          *
          *     The model has a built-in `web_search` it can trigger on its own for current or external information; searches run server-side and only the final answer is returned. You may also declare your own `tools` (OpenAI function-calling format): the model's calls to them come back as a standard `finish_reason: "tool_calls"` response, and you send the results back as `role: "tool"` messages.
          *
-         *     Streaming is not supported yet. Error responses use the OpenAI error shape (`{ error: { message, type, code } }`).
+         *     Set `stream: true` for Server-Sent Events in the OpenAI `chat.completion.chunk` format, and `reasoning_effort` ("minimal" to "high") to let the model think before answering; thinking is off by default and its tokens count as completion tokens. Error responses use the OpenAI error shape (`{ error: { message, type, code } }`).
          */
         post: operations["createAiChatCompletion"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v2/ai/decisions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create a decision
+         * @description Asks the `cubic-decision` model typed questions about the content in `state` and returns one typed answer per question with its probabilities, instead of generated text: classification, routing, moderation, triage and scoring at a fraction of a chat completion's cost. Question types: `noul` (yes or no; the answer `noul` is the probability of yes), `choice` (one of the options named in `criteria`), `score` (a number on the ordered scale in `criteria`).
+         *
+         *     Available on Standard, Pro and Enterprise plans, on the same account limits as the chat completions: one token budget (input and output tokens of both endpoints count), the same concurrency, delay between requests and context ceiling, AI credits and pay-as-you-go past the budget. Text only: image, audio and video parts in `state` are refused. Error responses use the OpenAI error shape (`{ error: { message, type, code } }`).
+         */
+        post: operations["createAiDecision"];
         delete?: never;
         options?: never;
         head?: never;
@@ -230,6 +252,8 @@ export interface paths {
         /**
          * List recent deploys for an application
          * @description Returns the deploy log for the application as a 2-D array: each inner array is one deploy's lifecycle (`pending` → `clone` → `commit` → `restarting` → `success`). A failed deploy ends in an `error` event carrying `code` (and `message` when there are details). Only Git deploys (webhook or GitHub App push) are recorded, so `source` is always `git`. Empty array when no deploys have been recorded.
+         *
+         *     Requires the workspace Manager, Maintainer, or Administrator role (or ownership) when called against a workspace-shared application.
          */
         get: operations["getAppDeploymentsByAppId"];
         put?: never;
@@ -249,11 +273,11 @@ export interface paths {
         };
         /**
          * Get current Git deploy configuration
-         * @description Returns the GitHub App repository linkage and the deploy webhook URL configured for the application. The response is cached for 5 minutes per (owner, application).
+         * @description Returns the GitHub App repository linkage and the deploy webhook URL configured for the application. The response is cached per (owner, application) and refreshed whenever the Git configuration changes.
          *
-         *     The webhook URL is a deploy credential: it is returned whole only to a caller that may configure it: a session or a key with `apps:deploy` (or full access) and, on a workspace-shared application, the owner or a workspace Administrator. Anyone else gets it masked (`.../webhook/********`), which still tells that a webhook is configured.
+         *     The webhook URL is a deploy credential: it is returned whole only to a caller that may configure it: a session from the country, browser and system it signed in from, or a key with `apps:deploy` (or full access) and, on a workspace-shared application, the owner or a workspace Administrator. Anyone else gets it masked (`.../webhook/********`), which still tells that a webhook is configured.
          *
-         *     Requires the workspace Manager or Administrator role (or ownership) when called against a workspace-shared application.
+         *     Requires the workspace Manager, Maintainer, or Administrator role (or ownership) when called against a workspace-shared application.
          */
         get: operations["getAppDeploymentsCurrentByAppId"];
         put?: never;
@@ -275,7 +299,7 @@ export interface paths {
          * Get the application's environment variables
          * @description Returns the application's environment variables as a `{ key: value }` JSON object. Static applications do not support environment variables and return 400.
          *
-         *     Requires the workspace Administrator role (or ownership) when called against a workspace-shared application.
+         *     Requires the workspace Maintainer or Administrator role (or ownership) when called against a workspace-shared application.
          */
         get: operations["getAppEnvsByAppId"];
         /**
@@ -284,25 +308,25 @@ export interface paths {
          *
          *     Limits: up to 256 variables, each key max 1024 chars, each value max 4096 chars.
          *
-         *     Names are letters, digits, underscores, dots and hyphens, not starting with a digit. A value with spaces or special characters (such as `&` or `;`) is stored single-quoted, as the dashboard does, because Square Cloud injects the variables every time the application starts; a value already quoted is kept as sent. A reference to another variable (`$HOST`, `${HOST}`, alone or inside double quotes) keeps working; command substitution (`$(...)`, backticks) is stored as plain text. The 4096-character limit counts the value, not the quotes added around it.
+         *     Names are letters, digits, underscores, dots and hyphens, not starting with a digit. A value with spaces or special characters (such as `&` or `;`) is stored single-quoted, as the dashboard does, because Square Cloud injects the variables every time the application starts; a value already quoted is kept as sent. A reference to another variable (`$HOST`, `${HOST}`, alone or inside double quotes) keeps working; command substitution (`$(...)`, backticks) is stored as plain text. The 4096-character limit counts the value, not the quotes added around it. A value with line breaks (a PEM key) is kept over several lines inside its quotes, as bash reads it.
          *
-         *     Requires the workspace Administrator role (or ownership) when called against a workspace-shared application.
+         *     Requires the workspace Maintainer or Administrator role (or ownership) when called against a workspace-shared application.
          */
         put: operations["putAppEnvsByAppId"];
         /**
          * Merge new environment variables into the existing set
          * @description Adds or updates environment variables. Existing variables not present in the request body are preserved. Up to 256 variables per application; each key max 1024 chars; each value max 4096 chars.
          *
-         *     Names are letters, digits, underscores, dots and hyphens, not starting with a digit. A value with spaces or special characters (such as `&` or `;`) is stored single-quoted, as the dashboard does, because Square Cloud injects the variables every time the application starts; a value already quoted is kept as sent. A reference to another variable (`$HOST`, `${HOST}`, alone or inside double quotes) keeps working; command substitution (`$(...)`, backticks) is stored as plain text. The 4096-character limit counts the value, not the quotes added around it.
+         *     Names are letters, digits, underscores, dots and hyphens, not starting with a digit. A value with spaces or special characters (such as `&` or `;`) is stored single-quoted, as the dashboard does, because Square Cloud injects the variables every time the application starts; a value already quoted is kept as sent. A reference to another variable (`$HOST`, `${HOST}`, alone or inside double quotes) keeps working; command substitution (`$(...)`, backticks) is stored as plain text. The 4096-character limit counts the value, not the quotes added around it. A value with line breaks (a PEM key) is kept over several lines inside its quotes, as bash reads it.
          *
-         *     Requires the workspace Administrator role (or ownership) when called against a workspace-shared application.
+         *     Requires the workspace Maintainer or Administrator role (or ownership) when called against a workspace-shared application.
          */
         post: operations["postAppEnvsByAppId"];
         /**
          * Remove specific environment variables
          * @description Removes the given keys from the application's environment variables. Unknown keys are silently ignored.
          *
-         *     Requires the workspace Administrator role (or ownership) when called against a workspace-shared application.
+         *     Requires the workspace Maintainer or Administrator role (or ownership) when called against a workspace-shared application.
          */
         delete: operations["deleteAppEnvsByAppId"];
         options?: never;
@@ -326,7 +350,7 @@ export interface paths {
         get: operations["getAppFilesByAppId"];
         /**
          * Create or replace a file in an application
-         * @description Writes the provided content to the given path, at most 10 MB. For binary files send `content` base64-encoded with `encoding: "base64"`; a UTF-8 string, a byte array or a `{ type: "Buffer", data }` object are also accepted. Empty content writes an empty file. Writes to `squarecloud.app` / `squarecloud.config` are parsed as platform config (display name, description, memory, autorestart, subdomain) and trigger plan/quota validation.
+         * @description Writes the provided content to the given path, at most 10 MB. For binary files send `content` base64-encoded with `encoding: "base64"`; a UTF-8 string, a byte array or a `{ type: "Buffer", data }` object are also accepted. Empty content writes an empty file. Writes to `squarecloud.app` / `squarecloud.config` are parsed as platform config (display name, description, memory, autorestart, subdomain) and trigger plan/quota validation. The manifest is the full desired state: the manifest of a website must keep its `SUBDOMAIN` (400 `SUBDOMAIN_REQUIRED`). A refused field changes nothing; when the settings were applied and the file write then fails, the `WRITE_FAILED` answer carries a `message` saying so.
          *
          *     Requires the workspace Maintainer or Administrator role (or ownership) when called against a workspace-shared application. Rate limited to 10 writes per 5 seconds per user; config rewrites are additionally limited to 1 request every 15 seconds per user.
          */
@@ -334,18 +358,18 @@ export interface paths {
         post?: never;
         /**
          * Delete a file from an application
-         * @description Removes the file at the given `path`.
+         * @description Removes the file or folder at the given `path`.
          *
-         *     Requires the workspace Maintainer or Administrator role (or ownership) when called against a workspace-shared application.
+         *     Requires the workspace Maintainer or Administrator role (or ownership) when called against a workspace-shared application. A Maintainer cannot delete the restricted files (dotenv files and the manifest), nor a folder that holds one or is too large to check (403 `PERMISSION_DENIED`).
          */
         delete: operations["deleteAppFilesByAppId"];
         options?: never;
         head?: never;
         /**
          * Rename or move a file within an application
-         * @description Renames the file at `path` to `to`. Both paths must be valid and distinct.
+         * @description Renames the file or folder at `path` to `to`. Both paths must be valid and distinct.
          *
-         *     Requires the workspace Maintainer or Administrator role (or ownership) when called against a workspace-shared application.
+         *     Requires the workspace Maintainer or Administrator role (or ownership) when called against a workspace-shared application. A Maintainer cannot move the restricted files (dotenv files and the manifest), give a file one of their names, nor move a folder that holds one or is too large to check (403 `PERMISSION_DENIED`).
          */
         patch: operations["patchAppFilesByAppId"];
         trace?: never;
@@ -362,6 +386,8 @@ export interface paths {
          * @description Returns the file at the given `path` (at most 10 MB). Send `?encoding=base64` to get `{ encoding: "base64", data }`, the file as a base64 string.
          *
          *     **Deprecated since 2026-09-27:** without `encoding`, the file comes as a JSON byte array (`{ type: "Buffer", data: number[] }`, about 3.5x the file size) and the response carries `Deprecation` and `Sunset` headers. That shape will be removed on 2027-03-27, when base64 becomes the default; send `?encoding=base64` now.
+         *
+         *     An account reads a few files at a time: past that, a read sent while the others are still running answers 429 `RATE_LIMITED`.
          *
          *     Requires the workspace Maintainer or Administrator role (or ownership) when called against a workspace-shared application.
          */
@@ -461,9 +487,9 @@ export interface paths {
          * Set or remove the application's custom domain
          * @description Sets or removes the application's custom domain. Pass `custom: "@"` to remove the existing custom domain. Replacing an existing domain releases the previous one before attaching the new one, unless another application of the account still uses it.
          *
-         *     Available only on Standard, Pro, and Enterprise plans. The new domain must be a fully qualified domain name and cannot be a Square Cloud domain. The same account may attach one domain to multiple applications (load balancing): up to 2 applications on Standard, 5 on Pro, and 10 on Enterprise. A domain attached to another account is rejected.
+         *     Attaching is available only on Standard, Pro, and Enterprise plans, and only for a website (an application with a subdomain); removing needs neither. The new domain must be a fully qualified domain name of at most 253 characters (labels of at most 63) and cannot be a Square Cloud domain. The same account may attach one domain to multiple applications (load balancing): up to 2 applications on Standard, 5 on Pro, and 10 on Enterprise. A domain attached to another account is rejected.
          *
-         *     Requires the workspace Administrator role (or ownership) when called against a workspace-shared application. Rate limited to 10 changes per 5 minutes and 50 per day per user.
+         *     Requires the workspace Administrator role (or ownership) when called against a workspace-shared application. Attaching a domain the account does not hold yet is rate limited to 10 per 5 minutes and 50 per day per user; adding an application to a load balancer of the account's own domain, re-sending the current domain or removing it does not count. Every call is limited to 30 per 5 minutes per account (the application owner's, shared by the workspace members).
          */
         post: operations["postAppNetworkCustomByAppId"];
         delete?: never;
@@ -536,6 +562,30 @@ export interface paths {
          *     Results cached per bucket; on cache miss rate-limited to 20 calls per 60s per owner, shared across the analytics, errors, logs and performance endpoints. Available only on Pro and Enterprise plans.
          */
         get: operations["getAppNetworkLogsByAppId"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v2/apps/{appId}/network/outbound": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List who the application connected to in the last 15 minutes
+         * @description The application's outbound connections of the last 15 minutes, one row per hostname (up to 64, the rest counted in `other`), as Square Shield saw them on the node: the platform when known (`discord`), where the name came from (`sni`, `quic` or `ech` from the client's hello, `dns`, or `ip` when there was none), the protocol, new connections, the estimated requests per second and the bytes sent (`null` outside the destinations Square Shield watches), first and last seen, and up to 3 destination addresses. `approx: true` marks an approximate count. Plus the connections per minute. A stopped application answers an empty `hosts`.
+         *
+         *     This is the other direction of `GET /v2/apps/:appId/network/logs`, which shows the requests that reach the application through the edge. 409 `OUTBOUND_UNAVAILABLE` when the capture is off on the application's node.
+         *
+         *     Requires the workspace Manager, Maintainer, or Administrator role (or ownership) when called against a workspace-shared application. Rate limited to 10 calls per minute per application.
+         */
+        get: operations["getAppNetworkOutboundByAppId"];
         put?: never;
         post?: never;
         delete?: never;
@@ -632,7 +682,7 @@ export interface paths {
          * Restart an application
          * @description Restarts an application: stops it and starts it again. The restart can fail, for example when the application does not come back up; check its status and logs, and start it again if needed.
          *
-         *     Requires the workspace Manager, Maintainer, or Administrator role (or ownership) when called against a workspace-shared application. Rate limited to 1 restart per 3s per app and to 20 actions per 15s per user.
+         *     Requires the workspace Manager, Maintainer, or Administrator role (or ownership) when called against a workspace-shared application. Rate limited to 1 restart per 3s per app and to 20 restarts per 15s per user (each action counted apart).
          */
         post: operations["postAppRestartByAppId"];
         delete?: never;
@@ -650,9 +700,9 @@ export interface paths {
         };
         /**
          * List snapshots for an application
-         * @description Lists the application's stored snapshots. The result is cached for 30 minutes per (owner, application).
+         * @description Lists the application's stored snapshots. The result is cached for 45 minutes per (owner, application).
          *
-         *     Requires the workspace Administrator role (or ownership) when called against a workspace-shared application.
+         *     Requires the workspace Maintainer or Administrator role (or ownership) when called against a workspace-shared application.
          */
         get: operations["getAppSnapshotsByAppId"];
         put?: never;
@@ -664,7 +714,7 @@ export interface paths {
          *
          *     Rate limits: 1 snapshot per 5s per user, 1 snapshot per 3min per application, and the plan's daily snapshot quota per owner.
          *
-         *     Requires the workspace Administrator role (or ownership) when called against a workspace-shared application.
+         *     Requires the workspace Maintainer or Administrator role (or ownership) when called against a workspace-shared application.
          */
         post: operations["postAppSnapshotsByAppId"];
         delete?: never;
@@ -694,7 +744,7 @@ export interface paths {
          * Restore an application snapshot
          * @description Restores the application to a previous snapshot identified by `snapshotId` (the `name` from the snapshot listing: the app id, optionally suffixed with `_<runtime>` and `_<origin>`) and `versionId` (snapshot version identifier from the snapshot listing).
          *
-         *     Rate limits: 1 restore per 60s per user and 1 restore per 120s per application.
+         *     Rate limits: 1 restore per 60s per account (a workspace member has their own, apart from the owner's) and 1 restore per 120s per application, and per owner as many restores a day as the plan's daily snapshots (counted apart from them, applications and databases together).
          *
          *     Requires the workspace Administrator role (or ownership) when called against a workspace-shared application.
          */
@@ -718,7 +768,7 @@ export interface paths {
          * Start an application
          * @description Starts a stopped application. An application that is already running answers 409 `CONTAINER_ALREADY_STARTED`.
          *
-         *     Requires the workspace Manager, Maintainer, or Administrator role (or ownership) when called against a workspace-shared application. Rate limited to 1 start per 3s per app and to 20 actions per 15s per user.
+         *     Requires the workspace Manager, Maintainer, or Administrator role (or ownership) when called against a workspace-shared application. Rate limited to 1 start per 3s per app and to 20 starts per 15s per user (each action counted apart).
          */
         post: operations["postAppStartByAppId"];
         delete?: never;
@@ -760,7 +810,7 @@ export interface paths {
          * Stop an application
          * @description Stops a running application. An application that is already stopped answers 409 `CONTAINER_ALREADY_STOPPED`.
          *
-         *     Requires the workspace Manager, Maintainer, or Administrator role (or ownership) when called against a workspace-shared application. Rate limited to 1 stop per 3s per app and to 20 actions per 15s per user.
+         *     Requires the workspace Manager, Maintainer, or Administrator role (or ownership) when called against a workspace-shared application. Rate limited to 1 stop per 3s per app and to 20 stops per 15s per user (each action counted apart).
          */
         post: operations["postAppStopByAppId"];
         delete?: never;
@@ -782,7 +832,7 @@ export interface paths {
          * Create a new database
          * @description Provisions a database (MongoDB, MySQL, Redis, Postgres, etc.), allocates a public DNS record (`square-cloud-db-<id>.squareweb.app`) pointing to it, and returns the connection URL once.
          *
-         *     Available only on Standard, Pro, and Enterprise plans. Memory must be at least the minimum required by the database type and not exceed the caller's available memory.
+         *     Available only on Standard, Pro, and Enterprise plans. Memory must be at least the minimum required by the database type, at most 32768 MB, and not exceed the caller's available memory.
          *
          *     Rate limited to 1 creation every 3 seconds per user.
          */
@@ -802,7 +852,7 @@ export interface paths {
         };
         /**
          * List runtime stats for every database
-         * @description Returns live runtime stats (CPU, RAM, network, uptime) for every database owned by the caller.
+         * @description Returns live runtime stats (CPU, RAM, network, uptime) for every database owned by the caller, or scoped to the workspace passed via `workspaceId`.
          *
          *     Rate limited to 15 requests per 60s per user.
          */
@@ -824,7 +874,7 @@ export interface paths {
         };
         /**
          * Get database information
-         * @description Returns the database identity, region, type, allocated memory, and connection port.
+         * @description Returns the database identity, region, type, allocated memory, and connection port. A workspace member whose role does not reach the database's data (Viewer, Manager) gets no `port`.
          */
         get: operations["getDatabaseByDatabaseId"];
         put?: never;
@@ -840,7 +890,7 @@ export interface paths {
         head?: never;
         /**
          * Update a database's name or memory
-         * @description Updates the database's display name or allocated memory. At least one of `name` or `ram` must be present in the request body.
+         * @description Updates the database's display name or allocated memory. At least one of `name` or `ram` must be present in the request body. Memory must be at least the minimum required by the database type, as on creation.
          *
          *     Rate limited to 1 update every 5 seconds per user.
          */
@@ -857,6 +907,8 @@ export interface paths {
         /**
          * Download the TLS certificate for the database
          * @description Returns the database's TLS file, base64-encoded: a PEM holding the private key followed by the certificate. The database must be running.
+         *
+         *     Requires the workspace Maintainer or Administrator role (or ownership) when called against a workspace-shared database.
          */
         get: operations["getDatabaseCredentialsCertificateByDatabaseId"];
         put?: never;
@@ -882,7 +934,11 @@ export interface paths {
          *
          *     Resetting `password` returns the new password once; resetting `certificate` returns success and the new certificate is fetched separately via `/credentials/certificate`.
          *
+         *     A certificate reset restarts the database. So does a password reset on Redis, which reads its password only when it starts: it is offline for a few seconds, and its open connections close. On MySQL, PostgreSQL and MongoDB the new password applies at once to new connections, while connections already open keep the old password until they close or the database restarts: after a leak, restart the database to end them.
+         *
          *     Rate limited to 1 reset every 3 seconds per user.
+         *
+         *     Requires the workspace Administrator role (or ownership) when called against a workspace-shared database.
          */
         post: operations["postDatabaseCredentialsResetByDatabaseId"];
         delete?: never;
@@ -900,7 +956,7 @@ export interface paths {
         };
         /**
          * Get the database metrics history
-         * @description Returns up to 288 points (24h sampled every 5 minutes) of CPU, RAM, network, disk I/O and storage usage for the database, newest first. On Pro and Enterprise plans, `range=7d` returns up to 168 hourly points (7 days) with the hour's average (`cpu`, `ram`) and peak (`cpu_max`, `ram_max`); other plans get the 24h answer instead. Cached for 2.5 minutes per (user, database), 10 minutes for 7d.
+         * @description Returns up to 288 points (24h sampled every 5 minutes) of CPU, RAM, network, disk I/O and storage usage for the database, newest first. On Pro and Enterprise plans, `range=7d` returns up to 168 hourly points (7 days) with the hour's average (`cpu`, `ram`) and peak (`cpu_max`, `ram_max`); other plans get the 24h answer instead. Cached for 2.5 minutes per (owner, database), 10 minutes for 7d.
          *
          *     Each point: `cpu` (% of the plan's CPU), `ram` (MB), `net` = [bytes received, bytes sent] and `disk` = [bytes read, bytes written], both cumulative since the container started (a value lower than the previous point means it restarted; `disk` is null on a point without a reading), and `storage` = bytes the container's disk holds (null without a reading).
          *
@@ -924,7 +980,9 @@ export interface paths {
         };
         /**
          * List snapshots for a database
-         * @description Lists the stored snapshots for the given database. Cached for 30 minutes per (user, database).
+         * @description Lists the stored snapshots for the given database. Cached for 45 minutes per (owner, database).
+         *
+         *     Requires the workspace Maintainer or Administrator role (or ownership) when called against a workspace-shared database.
          */
         get: operations["getDatabaseSnapshotsByDatabaseId"];
         put?: never;
@@ -934,7 +992,9 @@ export interface paths {
          *
          *     The snapshot has a soft deadline: if it finishes within ~90s the response carries the signed URL. Otherwise the route answers `202 SNAPSHOT_PROCESSING` while it keeps generating in the background — expected for large databases, not a failure. Poll the snapshot listing (`GET /v2/databases/:databaseId/snapshots`) ~2min later instead of re-posting.
          *
-         *     Rate limits: 1 snapshot per 5s per user, 1 snapshot per 3min per database, and the plan's daily snapshot quota per user.
+         *     Rate limits: 1 snapshot per 5s per user, 1 snapshot per 3min per database, and the plan's daily snapshot quota per owner.
+         *
+         *     Requires the workspace Maintainer or Administrator role (or ownership) when called against a workspace-shared database.
          */
         post: operations["postDatabaseSnapshotsByDatabaseId"];
         delete?: never;
@@ -955,6 +1015,8 @@ export interface paths {
          * @description Progress and outcome of the database's last snapshot restore, as reported by its node: `queued`/`running` (with the current `step`) while it runs, then `success` or `error` (with `code`) for an hour after it ends. `none` when there is no recent restore.
          *
          *     Rate limited to 30 requests per 60s per user.
+         *
+         *     Requires the workspace Administrator role (or ownership) when called against a workspace-shared database.
          */
         get: operations["getDatabaseSnapshotsRestoreByDatabaseId"];
         put?: never;
@@ -962,7 +1024,9 @@ export interface paths {
          * Restore a database from a snapshot
          * @description Restores the database from a previous snapshot identified by `snapshotId` and `versionId`. The snapshot's database type must match the target database type.
          *
-         *     Rate limits: 1 restore per 60s per user and 1 restore per 120s per database.
+         *     Rate limits: 1 restore per 60s per account (a workspace member has their own, apart from the owner's) and 1 restore per 120s per database, and per owner as many restores a day as the plan's daily snapshots (counted apart from them, applications and databases together).
+         *
+         *     Requires the workspace Administrator role (or ownership) when called against a workspace-shared database.
          */
         post: operations["postDatabaseSnapshotsRestoreByDatabaseId"];
         delete?: never;
@@ -982,7 +1046,7 @@ export interface paths {
         put?: never;
         /**
          * Start a database
-         * @description Starts a stopped database. Rejected while a snapshot restore is in progress. Rate limited to 1 start per 3s per user.
+         * @description Starts a stopped database. Rejected while a snapshot restore is in progress. Rate limited to 1 start per 3s per database and per user.
          */
         post: operations["postDatabaseStartByDatabaseId"];
         delete?: never;
@@ -1022,7 +1086,7 @@ export interface paths {
         put?: never;
         /**
          * Stop a database
-         * @description Stops a running database. Rejected while a snapshot restore is in progress. Rate limited to 1 stop per 3s per user.
+         * @description Stops a running database. Rejected while a snapshot restore is in progress. Rate limited to 1 stop per 3s per database and per user.
          */
         post: operations["postDatabaseStopByDatabaseId"];
         delete?: never;
@@ -1157,6 +1221,8 @@ export interface paths {
         /**
          * List workspaces the authenticated user owns or belongs to
          * @description Returns every workspace where the authenticated user is either the owner or a member, hydrated with members and shared applications.
+         *
+         *     Rate limited to 30 requests per 60s per user.
          */
         get: operations["getWorkspaces"];
         put?: never;
@@ -1164,7 +1230,7 @@ export interface paths {
          * Create a new workspace
          * @description Creates a workspace owned by the authenticated user. Available only on Standard, Pro, and Enterprise plans, up to the plan's maximum workspace count.
          *
-         *     The name must be 1-32 characters (letters, numbers, space, hyphen, or underscore). Rate limited to 1 creation every 10s per user.
+         *     The name must be 1-32 characters (letters with accents, numbers, space, hyphen, or underscore). Rate limited to 1 creation every 10s per user.
          */
         post: operations["postWorkspaces"];
         /**
@@ -1176,7 +1242,13 @@ export interface paths {
         delete: operations["deleteWorkspaces"];
         options?: never;
         head?: never;
-        patch?: never;
+        /**
+         * Update a workspace
+         * @description Updates the name and/or the icon of the workspace identified by `workspaceId`. Send at least one of `name` and `icon`. Only the owner can update it. The name must be 1-32 characters (letters with accents, numbers, space, hyphen, or underscore). The icon is `{ name, color }` from the closed lists, or `null` to clear it.
+         *
+         *     Rate limited to 1 update every 10 seconds per user.
+         */
+        patch: operations["patchWorkspaces"];
         trace?: never;
     };
     "/v2/workspaces/applications": {
@@ -1202,6 +1274,34 @@ export interface paths {
          *     Rate limited to 10 removals per 30s per user.
          */
         delete: operations["deleteWorkspacesApplications"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v2/workspaces/databases": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Share a database into a workspace
+         * @description Adds a database owned by the authenticated user to a workspace they own. Up to 100 databases per workspace. The same database cannot be shared twice.
+         *
+         *     Rate limited to 10 additions per 30s per user.
+         */
+        post: operations["postWorkspacesDatabases"];
+        /**
+         * Remove a shared database from a workspace
+         * @description Unshares a database from a workspace. Only the workspace owner can remove a shared database.
+         *
+         *     Rate limited to 10 removals per 30s per user.
+         */
+        delete: operations["deleteWorkspacesDatabases"];
         options?: never;
         head?: never;
         patch?: never;
@@ -1257,8 +1357,8 @@ export interface paths {
         options?: never;
         head?: never;
         /**
-         * Change a member's role in a workspace
-         * @description Changes the role of an existing workspace member. Allowed roles: `view`, `manager`, `maintain`, `admin`. The workspace owner cannot edit themselves.
+         * Change a member's role, deadline or alerts in a workspace
+         * @description Changes an existing workspace member: the role (`view`, `manager`, `maintain`, `admin`), the deadline of their access (`expires_at`; `null` removes it) and whether they get the workspace's alerts (`alerts`). Send at least one. A member may call it on themselves with `alerts` only. The workspace owner cannot edit themselves.
          *
          *     Rate limited to 3 edits per 15 seconds per user.
          */
@@ -1317,7 +1417,7 @@ export interface components {
          * @description Machine-readable error code. The list grows over time: treat a code you do not know as a generic failure of the HTTP status it came with.
          * @enum {string}
          */
-        ErrorCode: "ACCESS_DENIED" | "ACTION_FAILED" | "AI_DAILY_LIMIT_REACHED" | "AI_MAX_CONCURRENT_STREAMS" | "AI_NO_PLAN_LIMIT_REACHED" | "AI_UNAVAILABLE" | "AI_WEEKLY_LIMIT_REACHED" | "ANALYTICS_BUSY" | "APPLICATIONS_LIMIT_REACHED" | "APP_ALREADY_IN_WORKSPACE" | "APP_NOT_FOUND" | "BLOCKED_PATH" | "BRANCH_NOT_FOUND" | "CANNOT_EDIT_OWNER" | "CANNOT_INVITE_OWNER" | "CANNOT_LEAVE_OWNER" | "CANNOT_SET_SUBDOMAIN" | "CLUSTER_MAINTENANCE_TRY_LATER" | "CLUSTER_SELECTION_FAILED" | "CLUSTER_TIMEOUT" | "CLUSTER_UNAVAILABLE" | "COMMIT_FAILED" | "CONFLICTING_RESOURCES" | "CONTAINER_ALREADY_STARTED" | "CONTAINER_ALREADY_STOPPED" | "CONTAINER_INSUFFICIENT_DISK_SPACE" | "CONTAINER_NETWORK_CONFLICT" | "CONTAINER_NOT_FOUND" | "CONTAINER_TEMPORARILY_SUSPENDED" | "DAILY_SNAPSHOTS_LIMIT_REACHED" | "DATABASE_CREATION_FAILED" | "DATABASE_NOT_FOUND" | "DATABASE_NOT_RUNNING" | "DATABASE_UNAVAILABLE" | "DELETE_FAILED" | "DEPLOY_FAILED" | "DNS_FAILED" | "DOMAIN_ALREADY_EXISTS" | "EMPTY_RESPONSE" | "ENV_BUSY" | "ENV_CONTENT_TOO_LONG" | "ENV_NAME_TOO_LONG" | "FAILED_TO_FETCH" | "FILE_NOT_FOUND" | "FILE_TOO_LARGE" | "GIT_ALREADY_CONFIGURED" | "GIT_BRANCH_DELETED" | "GIT_NOT_CONFIGURED" | "GIT_REF_NOT_SUPPORTED" | "GITHUB_NOT_CONNECTED" | "INSUFFICIENT_MEMORY" | "INTERNAL_SERVER_ERROR" | "INVALID_ACCESS_TOKEN" | "INVALID_AUTORESTART" | "INVALID_BRANCH_LENGTH" | "INVALID_CODE" | "INVALID_CONTENT" | "INVALID_CONTENT_TYPE" | "INVALID_DATABASE_TYPE" | "INVALID_DATABASE_VERSION" | "INVALID_DESCRIPTION" | "INVALID_DISPLAY_NAME" | "INVALID_DOMAIN" | "INVALID_ENCODING" | "INVALID_ENV_CONTENT" | "INVALID_FILE" | "INVALID_FILENAME" | "INVALID_FILTER" | "INVALID_GROUP" | "INVALID_ID" | "INVALID_INPUT" | "INVALID_JSON_BODY" | "INVALID_MEMORY" | "INVALID_NAME" | "INVALID_PARAMETERS" | "INVALID_PATH" | "INVALID_RESET_TYPE" | "INVALID_SCOPE" | "INVALID_SNAPSHOT_ID" | "INVALID_SUBDOMAIN" | "INVALID_TIME_RANGE" | "INVALID_VERSION_ID" | "KEEP_CALM" | "LOAD_BALANCER_LIMIT_REACHED" | "LOGS_UNAVAILABLE" | "MEMBERS_LIMIT_REACHED" | "MEMBER_ALREADY_ADDED" | "MEMBER_NOT_FOUND" | "MISSING_PARAMETERS" | "MISSING_REQUIRED_FIELDS" | "MISSING_SCOPE" | "NO_CUSTOM_DOMAIN" | "NO_UPDATE_DATA" | "PAYLOAD_TOO_LARGE" | "PERMISSION_DENIED" | "PURGE_CACHE_FAILED" | "RATE_LIMITED" | "READ_FAILED" | "REALTIME_MAX_CONNECTIONS" | "REALTIME_MAX_CONNECTIONS_APP" | "RENAME_FAILED" | "REPOSITORY_BRANCH_ALREADY_CONFIGURED" | "REPOSITORY_NOT_AVAILABLE" | "REPOSITORY_NOT_FOUND" | "REPOSITORY_PERMISSION_REQUIRED" | "REQUEST_ABORTED" | "RESERVED_DOMAIN" | "RESET_FAILED" | "RESOURCE_NOT_ALLOWED" | "RESTORE_IN_PROGRESS" | "RESTORE_INTERRUPTED" | "ROUTE_NOT_FOUND" | "SAVE_FAILED" | "SCOPE_NOT_GRANTABLE" | "SNAPSHOT_CORRUPT" | "SNAPSHOT_DATABASE_MISMATCH" | "SNAPSHOT_FAILED" | "SNAPSHOT_IN_PROGRESS" | "SNAPSHOT_NOT_FOUND" | "SNAPSHOT_PROCESSING" | "SNAPSHOT_RESTORE_FAILED" | "SNAPSHOT_RESTORE_PROCESSING" | "SNAPSHOTS_UNAVAILABLE" | "STATIC_APP_ENV_NOT_SUPPORTED" | "STORAGE_UPLOAD_FAILED" | "SUBDOMAIN_TAKEN" | "TOO_MANY_ENV_VARS" | "UNABLE_TO_FETCH_ANALYTICS" | "UNABLE_TO_FETCH_ERRORS" | "UNABLE_TO_FETCH_PERFORMANCE" | "UPGRADE_REQUIRED" | "UPLOAD_ABORTED" | "UPLOAD_BUSY" | "UPLOAD_FAILED" | "VALIDATION_FAILED" | "VALIDATION_TIMEOUT" | "WORKSPACE_CREATION_FAILED" | "WORKSPACE_LIMIT_REACHED" | "WORKSPACE_NOT_FOUND" | "WRITE_FAILED" | "WRONG_HOST";
+        ErrorCode: "ACCESS_DENIED" | "ACTION_FAILED" | "AI_DAILY_LIMIT_REACHED" | "AI_MAX_CONCURRENT_STREAMS" | "AI_NO_PLAN_LIMIT_REACHED" | "AI_UNAVAILABLE" | "AI_WEEKLY_LIMIT_REACHED" | "ANALYTICS_BUSY" | "APPLICATIONS_LIMIT_REACHED" | "APP_ALREADY_IN_WORKSPACE" | "APP_NOT_FOUND" | "BLOCKED_PATH" | "BRANCH_NOT_FOUND" | "CANNOT_EDIT_OWNER" | "CANNOT_INVITE_OWNER" | "CANNOT_LEAVE_OWNER" | "CANNOT_SET_SUBDOMAIN" | "CLUSTER_MAINTENANCE_TRY_LATER" | "CLUSTER_SELECTION_FAILED" | "CLUSTER_TIMEOUT" | "CLUSTER_UNAVAILABLE" | "COMMIT_FAILED" | "CONFLICTING_RESOURCES" | "CONTAINER_ALREADY_STARTED" | "CONTAINER_ALREADY_STOPPED" | "CONTAINER_INSUFFICIENT_DISK_SPACE" | "CONTAINER_NETWORK_CONFLICT" | "CONTAINER_NOT_FOUND" | "CONTAINER_TEMPORARILY_SUSPENDED" | "DAILY_RESTORES_LIMIT_REACHED" | "DAILY_SNAPSHOTS_LIMIT_REACHED" | "DATABASES_LIMIT_REACHED" | "DATABASE_ALREADY_IN_WORKSPACE" | "DATABASE_CREATION_FAILED" | "DATABASE_NOT_FOUND" | "DATABASE_NOT_RUNNING" | "DATABASE_UNAVAILABLE" | "DELETE_FAILED" | "DEPLOY_FAILED" | "DNS_FAILED" | "DOMAIN_ALREADY_EXISTS" | "EMPTY_RESPONSE" | "ENV_BUSY" | "ENV_CONTENT_TOO_LONG" | "ENV_FILE_UNPARSEABLE" | "ENV_NAME_TOO_LONG" | "EXPLORER_BUSY" | "EXPLORER_FAILED" | "EXPLORER_INVALID_INPUT" | "EXPLORER_NO_PRIMARY_KEY" | "EXPLORER_NOT_FOUND" | "EXPLORER_ROW_NOT_FOUND" | "EXPLORER_TIMEOUT" | "EXPLORER_UNSUPPORTED" | "FAILED_TO_FETCH" | "FILE_NOT_FOUND" | "FILE_TOO_LARGE" | "GIT_ALREADY_CONFIGURED" | "GIT_BRANCH_DELETED" | "GIT_NOT_CONFIGURED" | "GIT_REF_NOT_SUPPORTED" | "GITHUB_NOT_CONNECTED" | "INSUFFICIENT_MEMORY" | "INTERNAL_SERVER_ERROR" | "INVALID_ACCESS_TOKEN" | "INVALID_APP_IDS" | "INVALID_AUTORESTART" | "INVALID_BRANCH_LENGTH" | "INVALID_CODE" | "INVALID_CONTENT" | "INVALID_CONTENT_TYPE" | "INVALID_DATABASE_IDS" | "INVALID_DATABASE_TYPE" | "INVALID_DATABASE_VERSION" | "INVALID_DESCRIPTION" | "INVALID_DISPLAY_NAME" | "INVALID_DOMAIN" | "INVALID_ENCODING" | "INVALID_ENV_CONTENT" | "INVALID_EXPIRES_AT" | "INVALID_FILE" | "INVALID_FILENAME" | "INVALID_FILTER" | "INVALID_GROUP" | "INVALID_ICON" | "INVALID_ID" | "INVALID_INPUT" | "INVALID_JSON_BODY" | "INVALID_MEMORY" | "INVALID_NAME" | "INVALID_PARAMETERS" | "INVALID_PATH" | "INVALID_RESET_TYPE" | "INVALID_SCOPE" | "INVALID_SNAPSHOT_ID" | "INVALID_SUBDOMAIN" | "INVALID_TIME_RANGE" | "INVALID_VERSION_ID" | "KEEP_CALM" | "LOAD_BALANCER_LIMIT_REACHED" | "LOGS_UNAVAILABLE" | "MEMBERS_LIMIT_REACHED" | "MEMBER_ALREADY_ADDED" | "MEMBER_NOT_FOUND" | "MISSING_PARAMETERS" | "MISSING_REQUIRED_FIELDS" | "MISSING_SCOPE" | "NOT_A_WEBSITE" | "NO_CUSTOM_DOMAIN" | "NO_DOMAIN" | "NO_UPDATE_DATA" | "OUTBOUND_FAILED" | "OUTBOUND_UNAVAILABLE" | "PAYLOAD_TOO_LARGE" | "PERMISSION_DENIED" | "PURGE_CACHE_FAILED" | "RATE_LIMITED" | "READ_FAILED" | "REALTIME_MAX_CONNECTIONS" | "REALTIME_MAX_CONNECTIONS_APP" | "REAUTH_REQUIRED" | "RENAME_FAILED" | "REPOSITORY_BRANCH_ALREADY_CONFIGURED" | "REPOSITORY_NOT_AVAILABLE" | "REPOSITORY_NOT_FOUND" | "REPOSITORY_PERMISSION_REQUIRED" | "REQUEST_ABORTED" | "RESERVED_DOMAIN" | "RESET_FAILED" | "RESOURCE_NOT_ALLOWED" | "RESTORE_IN_PROGRESS" | "RESTORE_INTERRUPTED" | "RETROSPECTIVE_NOT_FOUND" | "ROUTE_NOT_FOUND" | "SAVE_FAILED" | "SCOPE_NOT_GRANTABLE" | "SNAPSHOT_CORRUPT" | "SNAPSHOT_DATABASE_MISMATCH" | "SNAPSHOT_FAILED" | "SNAPSHOT_IN_PROGRESS" | "SNAPSHOT_NOT_FOUND" | "SNAPSHOT_PROCESSING" | "SNAPSHOT_RESTORE_FAILED" | "SNAPSHOT_RESTORE_PROCESSING" | "SNAPSHOTS_UNAVAILABLE" | "STATIC_APP_ENV_NOT_SUPPORTED" | "SUBDOMAIN_REQUIRED" | "SUBDOMAIN_TAKEN" | "TOO_MANY_ENV_VARS" | "UNABLE_TO_FETCH_ANALYTICS" | "UNABLE_TO_FETCH_ERRORS" | "UNABLE_TO_FETCH_PERFORMANCE" | "UPGRADE_IN_PROGRESS" | "UPGRADE_REQUIRED" | "UPLOAD_ABORTED" | "UPLOAD_FAILED" | "VALIDATION_FAILED" | "VALIDATION_TIMEOUT" | "WORKSPACE_CREATION_FAILED" | "WORKSPACE_LIMIT_REACHED" | "WORKSPACE_NOT_FOUND" | "WRITE_FAILED" | "WRONG_HOST";
         ErrorBody: {
             /** @constant */
             status: "error";
@@ -1342,7 +1442,7 @@ export interface components {
             response: {
                 /** @enum {string} */
                 state: "none" | "queued" | "running" | "success" | "error";
-                /** @description Current step of the restore while it runs; `done` once it ends. */
+                /** @description Current step of the restore. Every restore starts at `queued`, then `inspect`, and ends at `done`, or at `interrupted` (`code` `RESTORE_INTERRUPTED`) when the node stopped in the middle of it. In between, an application goes through `download`, `preflight`, `verify`, `lock`, `stop`, `wipe`, `unzip`, `start`; a database through `download`, `preflight`, `verify`, `pull`, `unzip`, `stop`, `init`, `load`, `start`, `cleanup`, plus `recovery` when restoring a data-directory snapshot of another MySQL or MongoDB database. */
                 step?: string;
                 /** @description Why it failed, when `state` is `error`. */
                 code?: string;
@@ -1358,7 +1458,7 @@ export interface components {
                 type: string;
                 param?: string | null;
                 /** @description Machine-readable code. New codes may be added: handle an unknown one by its HTTP status. */
-                code?: ("concurrent_limit_reached" | "context_length_exceeded" | "daily_capacity_reached" | "daily_limit_reached" | "daily_request_limit_reached" | "daily_spend_limit_reached" | "invalid_max_tokens" | "invalid_messages" | "invalid_request" | "invalid_temperature" | "invalid_tools" | "multimodal_not_supported" | "rate_limit_exceeded" | "server_overloaded" | "stream_not_supported" | "upgrade_required" | "weekly_limit_reached") | string;
+                code?: ("concurrent_limit_reached" | "context_length_exceeded" | "daily_capacity_reached" | "daily_limit_reached" | "daily_spend_limit_reached" | "internal_error" | "invalid_max_tokens" | "invalid_messages" | "invalid_questions" | "invalid_reasoning_effort" | "invalid_request" | "invalid_state" | "invalid_stop" | "invalid_temperature" | "invalid_tools" | "multimodal_not_supported" | "postpaid_cap_reached" | "rate_limit_exceeded" | "server_overloaded" | "upgrade_required" | "usage_invoice_overdue" | "weekly_limit_reached") | string;
             };
         };
         RuntimeStats: {
@@ -1474,6 +1574,17 @@ export interface components {
             domain?: string | null;
             custom?: string | null;
         };
+        WorkspaceDatabase: {
+            id: string;
+            name: string;
+            /**
+             * @description Database engine slug.
+             * @enum {string}
+             */
+            type: "mongo" | "mysql" | "redis" | "postgres";
+            /** @description Allocated memory in MB. */
+            ram: number;
+        };
         Database: {
             /** @description 32-char hex database identifier. */
             id: string;
@@ -1490,8 +1601,8 @@ export interface components {
              * @enum {string}
              */
             type: "mongo" | "mysql" | "redis" | "postgres";
-            /** @description TCP port the database listens on. */
-            port: number;
+            /** @description TCP port the database listens on. Absent for a workspace member whose role does not reach the database's data. */
+            port?: number;
             /** Format: date-time */
             created_at: string;
         };
@@ -1526,6 +1637,8 @@ export interface components {
             };
             /** @description Unix timestamp in milliseconds at which the current plan expires. `null` when the account has no active plan. */
             duration: number | null;
+            /** @description Due day of the plan (1-31, Brasília time): each period ends on this day, or on the last day of a month that does not have it. Absent on plans that have not renewed since it was introduced: the day of `duration` applies. */
+            anchor_day?: number;
         };
         User: {
             /** @description User identifier. */
@@ -1546,7 +1659,7 @@ export interface components {
             /** @description Display name of the member; null when it cannot be resolved (e.g. a deleted account). */
             name: string | null;
             /**
-             * @description Permission tier. `owner` and `admin` have full management; `maintain` adds operational access (commit, app actions, files, DNS, cache); `manager` covers monitoring and lifecycle control; `view` is read-only.
+             * @description Permission tier. `owner` and `admin` have full management; `maintain` adds developer access (commit, app actions, files, DNS, cache, environment variables, creating and listing snapshots); `manager` covers monitoring and lifecycle control; `view` is read-only.
              * @enum {string}
              */
             group: "owner" | "admin" | "maintain" | "manager" | "view";
@@ -1555,6 +1668,18 @@ export interface components {
              * @description Server-set timestamp of when the member joined the workspace. Not accepted as input. For the owner, equals the workspace creation time.
              */
             joinedAt: string;
+            /**
+             * Format: date-time
+             * @description When the member's access ends; null when it does not expire.
+             */
+            expires_at?: string | null;
+            /** @description Whether the member gets the workspace alerts. Only on the caller's own row and for the owner. */
+            alerts?: boolean;
+            /**
+             * Format: date-time
+             * @description Last activity of the member. Only for the owner and active admins; null when unknown.
+             */
+            last_active_at?: string | null;
         };
         Workspace: {
             /** @description Workspace identifier: a UUID v4 with hyphens stripped (32 hex chars). Older workspaces keep a 40-hex id. */
@@ -1565,8 +1690,22 @@ export interface components {
             owner: string;
             members: components["schemas"]["WorkspaceMember"][];
             applications: components["schemas"]["WorkspaceApp"][];
+            /** @description Databases of the owner shared with the workspace. */
+            databases?: components["schemas"]["WorkspaceDatabase"][];
+            /** @description Icon chosen by the owner. Absent when none was set. */
+            icon?: {
+                /** @enum {string} */
+                name?: "briefcase" | "buildings" | "code" | "terminal" | "rocket" | "robot" | "game-controller" | "storefront" | "shopping-cart" | "globe" | "lightning" | "flask" | "graduation-cap" | "heart" | "music-note" | "camera" | "palette" | "chat-circle" | "users-three" | "shield-check" | "database" | "cpu" | "leaf" | "star";
+                /** @enum {string} */
+                color?: "blue" | "violet" | "pink" | "red" | "orange" | "amber" | "green" | "teal";
+            };
             /** Format: date-time */
             createdAt: string;
+            /** @description What the owner's plan gives the members. Only on `GET /v2/workspaces/{workspaceId}`. */
+            owner_features?: {
+                network_analytics?: boolean;
+                activity?: boolean;
+            };
         };
         NetworkAnalyticsBucket: {
             /** @description Dimension value for this bucket. */
@@ -1707,6 +1846,15 @@ export interface components {
             ];
             /** @description Present (`true`) only on the DCV delegation: ONE `_acme-challenge` `cname` that can be created INSTEAD of every SSL `txt` record (never together: a CNAME cannot share its name with other records). It never changes, so certificate renewals need no DNS edits. Not counted when deciding whether the domain is fully set up. */
             fallback?: boolean;
+            /** @description Present (`true`) only on the traffic `cname`, when the domain reaches Square Cloud through a proxy of the owner's own (typically their Cloudflare's orange cloud) that already serves HTTPS for it. The SSL records are then `optional`. */
+            proxied?: boolean;
+            /** @description Present (`true`) on the SSL `txt` records while the domain is `proxied`: HTTPS already works through the owner's proxy, so they are needed only if that proxy is turned off. Not counted when deciding whether the domain is fully set up. */
+            optional?: boolean;
+            /**
+             * @description Present on a `txt` record that is not `active`, when public DNS could be read: `match` (the value is published; the edge validates it within minutes), `mismatch` (that name holds another value, usually an old token: replace it), `absent` (nothing published there yet).
+             * @enum {string}
+             */
+            observed?: "match" | "mismatch" | "absent";
         };
         DeployEvent: {
             /** @description Deploy identifier: the commit SHA (40 hex). */
@@ -1931,11 +2079,22 @@ export interface operations {
                 "application/json": {
                     /** @description Ignored; the response always reports `cubic`. */
                     model?: string;
-                    /** @description Chat history: objects with `role` (system | user | assistant | tool) and string `content`. Assistant messages may carry `tool_calls`; tool messages need `tool_call_id`. */
+                    /** @description Chat history: objects with `role` (system | user | assistant | tool) and `content`, a string or an array of text parts (`[{ "type": "text", "text": "..." }]`, joined with a line break). Assistant messages may carry `tool_calls`; tool messages need `tool_call_id`. */
                     messages: {
                         /** @enum {string} */
                         role: "system" | "user" | "assistant" | "tool";
-                        content?: string;
+                        content?: string | [
+                            {
+                                /** @constant */
+                                type: "text";
+                                text: string;
+                            },
+                            ...{
+                                /** @constant */
+                                type: "text";
+                                text: string;
+                            }[]
+                        ];
                         /** @description Required on role "tool" messages. */
                         tool_call_id?: string;
                         /** @description On assistant messages: the tool calls being answered. */
@@ -1956,13 +2115,39 @@ export interface operations {
                     /** @description Legacy name of `max_completion_tokens`, same rules. */
                     max_tokens?: number;
                     temperature?: number;
-                    /** @description Must be false/omitted (streaming not supported yet). */
+                    /** @description Up to 4 sequences where the model stops generating; the sequence is not returned. */
+                    stop?: string | ([
+                    ] | [
+                        string
+                    ] | [
+                        string,
+                        string
+                    ] | [
+                        string,
+                        string,
+                        string
+                    ] | [
+                        string,
+                        string,
+                        string,
+                        string
+                    ]);
+                    /** @description true answers Server-Sent Events: OpenAI `chat.completion.chunk` frames (text coalesced to at most one frame per 50 ms), ending with `data: [DONE]`. A refusal before any text is still the JSON error with its status; an error after text arrives as a `data: {"error": ...}` frame. */
                     stream?: boolean;
+                    stream_options?: {
+                        /** @description With `stream`, one last chunk before `[DONE]` carries `usage` (empty `choices`). */
+                        include_usage?: boolean;
+                    };
+                    /**
+                     * @description Thinking before the answer: "none" (default) answers at once; the other levels raise the reasoning ceiling. The reasoning counts inside the completion cap and `completion_tokens` (its share in `usage.completion_tokens_details.reasoning_tokens`); its text is never returned.
+                     * @enum {string}
+                     */
+                    reasoning_effort?: "none" | "minimal" | "low" | "medium" | "high";
                 };
             };
         };
         responses: {
-            /** @description The completion, in the OpenAI chat.completion shape. When the model calls one of YOUR tools, `finish_reason` is `tool_calls` and the message carries `tool_calls` instead of text. */
+            /** @description The completion, in the OpenAI chat.completion shape. When the model calls one of YOUR tools, `finish_reason` is `tool_calls` and the message carries `tool_calls` instead of text. `finish_reason` is `length` when the answer hit the completion cap, or when the built-in web search needed another round past your plan's token budget or fair-use allowance (the text so far is returned). */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -2012,7 +2197,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Malformed body (`invalid_json_body`, `invalid_messages`, `invalid_tools`, `invalid_tool_choice`, `invalid_temperature`, `invalid_max_tokens`), unsupported feature (`stream_not_supported`, `multimodal_not_supported`: plain-text content only), the prompt exceeds your plan's context ceiling or the model window (`context_length_exceeded`), or the model backend rejected the tool-calling protocol (`invalid_request`). */
+            /** @description Malformed body (`invalid_json_body`, `invalid_messages`, `invalid_tools`, `invalid_tool_choice`, `invalid_temperature`, `invalid_max_tokens`, `invalid_stop`, `invalid_reasoning_effort`), unsupported feature (`multimodal_not_supported`: text only, as a string or text parts), the prompt exceeds your plan's context ceiling or the model window (`context_length_exceeded`), or the model backend rejected the tool-calling protocol (`invalid_request`). */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -2021,9 +2206,9 @@ export interface operations {
                     /**
                      * @example {
                      *       "error": {
-                     *         "message": "Streaming is not supported yet on this endpoint. Send stream: false (or omit it).",
+                     *         "message": "This endpoint accepts plain text only. Image, audio and file content parts (image_url, input_audio, file) and the audio/modalities parameters are not supported: send each message's content as a string or as text parts.",
                      *         "type": "invalid_request_error",
-                     *         "code": "stream_not_supported"
+                     *         "code": "multimodal_not_supported"
                      *       }
                      *     }
                      */
@@ -2085,9 +2270,9 @@ export interface operations {
                 };
             };
             /**
-             * @description Plan pacing or fair use: a request is already in flight (concurrent_limit_reached), the per-request delay has not elapsed (rate_limit_exceeded), the plan's daily request ceiling is reached (daily_request_limit_reached, resets 00:00 UTC), the plan's daily fair-use allowance on the gateway is reached (daily_spend_limit_reached, resets 00:00 UTC), or the gateway's own token budget is spent: daily (daily_limit_reached, resets 00:00 UTC) or weekly (weekly_limit_reached, resets Monday 00:00 UTC). `rate_limited` is the account's global API budget.
+             * @description Plan pacing or fair use: a request is already in flight (concurrent_limit_reached), the per-request delay has not elapsed (rate_limit_exceeded), the plan's daily fair-use allowance on the gateway is reached (daily_spend_limit_reached, resets 00:00 UTC), or the gateway's own token budget is spent: daily (daily_limit_reached, resets 00:00 UTC) or weekly (weekly_limit_reached, resets Monday 00:00 UTC). On an account with pay-as-you-go past the token budget, the same refusal says why it did not take over: a usage invoice is overdue (usage_invoice_overdue) or the pay-as-you-go cap of the last 30 days is reached (postpaid_cap_reached). `rate_limited` is the account's global API budget.
              *
-             *     Retry hints: `rate_limit_exceeded` carries `Retry-After` (seconds, the plan's delay between requests). The daily and weekly ceilings (`daily_request_limit_reached`, `daily_spend_limit_reached`, `daily_limit_reached`, `weekly_limit_reached`) carry `Retry-After` with the seconds until the reset and `x-should-retry: false`, so OpenAI SDKs skip their automatic retries. `concurrent_limit_reached` has no `Retry-After`: retry once your in-flight request finishes.
+             *     Retry hints: `rate_limit_exceeded` carries `Retry-After` (seconds, the plan's delay between requests). The daily and weekly ceilings (`daily_spend_limit_reached`, `daily_limit_reached`, `weekly_limit_reached`, `usage_invoice_overdue`, `postpaid_cap_reached`) carry `Retry-After` with the seconds until the reset and `x-should-retry: false`, so OpenAI SDKs skip their automatic retries. `concurrent_limit_reached` has no `Retry-After`: retry once your in-flight request finishes.
              */
             429: {
                 headers: {
@@ -2125,6 +2310,178 @@ export interface operations {
                 };
             };
             /** @description All model capacity is busy; retry shortly (`server_overloaded`, with `Retry-After: 2`). `daily_capacity_reached` means the AI Gateway's daily capacity is used up: try again later, it renews every day (`Retry-After` until it renews, `x-should-retry: false`). `database_unavailable`: the platform database is briefly unavailable, retry in a few seconds. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "message": "The model is currently overloaded. Please retry shortly.",
+                     *         "type": "server_error",
+                     *         "code": "server_overloaded"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["OpenAIError"];
+                };
+            };
+        };
+    };
+    createAiDecision: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @description Ignored; the response always reports `cubic-decision`. */
+                    model?: string;
+                    /** @description The content to evaluate: a non-empty string, or a JSON object or array of related context. */
+                    state: string | Record<string, never> | unknown[];
+                    /** @description Up to 16 questions by name (letters, digits, "_", "-", "."; up to 64 characters). `choice` takes an object of 2 to 32 options (name -> what it means), `score` an ordered array of 2 to 32 levels (lowest first), `noul` optionally `{ true, false }` describing each side. */
+                    questions: {
+                        [key: string]: {
+                            /** @enum {string} */
+                            type: "noul" | "choice" | "score";
+                            /** @description A plain string, or a JSON object or array of structured guidance. */
+                            instructions?: string | Record<string, never> | unknown[];
+                            /** @description `choice`: an object of options. `score`: an array of levels. `noul`: `{ true, false }`. */
+                            criteria?: Record<string, never> | unknown[];
+                        };
+                    };
+                };
+            };
+        };
+        responses: {
+            /** @description One typed answer per question: `noul` (probability of yes), `choice` (the option, with `probabilities` per option) or `score` (a number on the scale, with `probabilities` per level and a `legend` naming each level), each with its `confidence`. A question the model declines comes back as `{ type: "refusal" }`. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "id": "dec-a1b2c3d4e5f60718293a4b5c",
+                     *       "object": "decision",
+                     *       "created": 1767225600,
+                     *       "model": "cubic-decision",
+                     *       "answers": {
+                     *         "is_bug": {
+                     *           "type": "noul",
+                     *           "noul": 0.94,
+                     *           "confidence": 0.94
+                     *         },
+                     *         "team": {
+                     *           "type": "choice",
+                     *           "choice": "payments",
+                     *           "confidence": 0.88,
+                     *           "probabilities": {
+                     *             "account": 0.04,
+                     *             "frontend": 0.08,
+                     *             "payments": 0.88
+                     *           }
+                     *         }
+                     *       },
+                     *       "usage": {
+                     *         "input_tokens": 182,
+                     *         "output_tokens": 0,
+                     *         "total_tokens": 182
+                     *       }
+                     *     }
+                     */
+                    "application/json": {
+                        id?: string;
+                        object?: string;
+                        created?: number;
+                        model?: string;
+                        answers?: {
+                            is_bug?: {
+                                type?: string;
+                                noul?: number;
+                                confidence?: number;
+                            };
+                            team?: {
+                                type?: string;
+                                choice?: string;
+                                confidence?: number;
+                                probabilities?: {
+                                    account?: number;
+                                    frontend?: number;
+                                    payments?: number;
+                                };
+                            };
+                        };
+                        usage?: {
+                            input_tokens?: number;
+                            output_tokens?: number;
+                            total_tokens?: number;
+                        };
+                    };
+                };
+            };
+            /** @description Malformed body (`invalid_json_body`, `invalid_state`, `invalid_questions`), media in `state` or a `box` question (`multimodal_not_supported`), the request exceeds your plan's context ceiling (`context_length_exceeded`), or the models could not take the questions (`invalid_request`). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "message": "state must be a non-empty string, JSON object or JSON array: the content the questions are about.",
+                     *         "type": "invalid_request_error",
+                     *         "code": "invalid_state"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["OpenAIError"];
+                };
+            };
+            401: components["responses"]["AccessDenied"];
+            /** @description The account's plan does not include the AI Gateway (Standard and up, `upgrade_required`), the API key lacks the `ai:chat` scope (`missing_scope`), or the key is restricted to resources (`resource_not_allowed`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "message": "The Square Cloud AI API is available on Standard, Pro and Enterprise plans. Upgrade at https://squarecloud.app/pricing.",
+                     *         "type": "invalid_request_error",
+                     *         "code": "upgrade_required"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["OpenAIError"];
+                };
+            };
+            413: components["responses"]["PayloadTooLarge"];
+            /** @description The same limits as the chat completions, shared with them: `concurrent_limit_reached`, `rate_limit_exceeded` (with `Retry-After`), `daily_spend_limit_reached`, `daily_limit_reached`, `weekly_limit_reached`, `usage_invoice_overdue` and `postpaid_cap_reached` (with `Retry-After` until the reset and `x-should-retry: false`); `rate_limited` is the account's global API budget. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "message": "You are sending requests too quickly for your plan. Wait for the per-request delay and try again.",
+                     *         "type": "rate_limit_error",
+                     *         "code": "rate_limit_exceeded"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["OpenAIError"];
+                };
+            };
+            500: components["responses"]["InternalServerError"];
+            /** @description Every decision model is busy; retry shortly (`server_overloaded`, with `Retry-After: 2`). `daily_capacity_reached`: the AI Gateway's daily capacity is used up until it renews (`Retry-After` until then, `x-should-retry: false`). */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -2216,7 +2573,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description The upload was rejected by validation or storage. */
+            /** @description The upload was rejected by validation or by the server it was sent to. */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -2609,7 +2966,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description The upload was rejected by validation or storage. */
+            /** @description The upload was rejected by validation or by the application's server. */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -2636,6 +2993,21 @@ export interface operations {
                 };
             };
             404: components["responses"]["AppNotFound"];
+            /** @description A snapshot restore is running on this application; nothing was committed. Try again once it finishes. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "status": "error",
+                     *       "code": "RESTORE_IN_PROGRESS"
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
             /** @description Upload exceeded the 100 MB per-file limit. */
             413: {
                 headers: {
@@ -2668,7 +3040,21 @@ export interface operations {
             };
             429: components["responses"]["RateLimitedSpecific"];
             500: components["responses"]["InternalServerError"];
-            503: components["responses"]["DatabaseUnavailable"];
+            /** @description The node is under maintenance; nothing was committed. Try again in a few minutes. `DATABASE_UNAVAILABLE` is also possible while the platform database is unavailable. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "status": "error",
+                     *       "code": "CLUSTER_MAINTENANCE_TRY_LATER"
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
         };
     };
     postAppDeployGithubAppByAppId: {
@@ -2914,7 +3300,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description `access_token` does not match the accepted format. */
+            /** @description `access_token` does not match the accepted format, or is longer than 255 characters. */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -2930,7 +3316,21 @@ export interface operations {
                 };
             };
             401: components["responses"]["AccessDenied"];
-            403: components["responses"]["ForbiddenWorkspace"];
+            /** @description Configuring from another country, browser or system than the session signed in from (or, when those cannot be compared, a sign-in over 24 hours old): sign in again. Removing never asks. A workspace member whose role does not allow this gets `PERMISSION_DENIED`. An API key can also get `MISSING_SCOPE` (lacks this operation's scope) or `RESOURCE_NOT_ALLOWED` (restricted to other resources). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "status": "error",
+                     *       "code": "REAUTH_REQUIRED"
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
             404: components["responses"]["AppNotFound"];
             413: components["responses"]["PayloadTooLarge"];
             429: components["responses"]["RateLimitedSpecific"];
@@ -3012,7 +3412,7 @@ export interface operations {
                 };
             };
             401: components["responses"]["AccessDenied"];
-            403: components["responses"]["Forbidden"];
+            403: components["responses"]["ForbiddenWorkspace"];
             404: components["responses"]["AppNotFound"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["InternalServerError"];
@@ -3259,19 +3659,12 @@ export interface operations {
             401: components["responses"]["AccessDenied"];
             403: components["responses"]["ForbiddenWorkspace"];
             404: components["responses"]["AppNotFound"];
-            /** @description Another request is changing this application's environment variables right now. */
+            /** @description Another request is changing this application's environment variables right now (`ENV_BUSY`: try again), or the environment file has a value whose quotes never close (`ENV_FILE_UNPARSEABLE`): it is not rewritten, so it cannot change what the application reads, until a full replace (`PUT`) writes it again. */
             409: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    /**
-                     * @example {
-                     *       "status": "error",
-                     *       "code": "ENV_BUSY",
-                     *       "message": "The environment variables are being changed by another request. Try again in a moment."
-                     *     }
-                     */
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
@@ -3333,19 +3726,12 @@ export interface operations {
             401: components["responses"]["AccessDenied"];
             403: components["responses"]["ForbiddenWorkspace"];
             404: components["responses"]["AppNotFound"];
-            /** @description Another request is changing this application's environment variables right now. */
+            /** @description Another request is changing this application's environment variables right now (`ENV_BUSY`: try again), or the environment file has a value whose quotes never close (`ENV_FILE_UNPARSEABLE`): it is not rewritten, so it cannot change what the application reads, until a full replace (`PUT`) writes it again. */
             409: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    /**
-                     * @example {
-                     *       "status": "error",
-                     *       "code": "ENV_BUSY",
-                     *       "message": "The environment variables are being changed by another request. Try again in a moment."
-                     *     }
-                     */
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
@@ -4187,7 +4573,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Domain failed validation, or is a Square Cloud domain. */
+            /** @description Domain failed validation, is a Square Cloud domain, or the application is not a website (it has no subdomain). */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -4197,7 +4583,7 @@ export interface operations {
                 };
             };
             401: components["responses"]["AccessDenied"];
-            /** @description The active plan does not include custom domains, or the plan's load-balancer limit for this domain was reached. A workspace member whose role does not allow this gets `PERMISSION_DENIED`. An API key can also get `MISSING_SCOPE` (lacks this operation's scope) or `RESOURCE_NOT_ALLOWED` (restricted to other resources). */
+            /** @description Attaching a domain on a plan that does not include custom domains, or the plan's load-balancer limit for this domain was reached. A workspace member whose role does not allow this gets `PERMISSION_DENIED`. An API key can also get `MISSING_SCOPE` (lacks this operation's scope) or `RESOURCE_NOT_ALLOWED` (restricted to other resources). */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -4255,7 +4641,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description DNS records the user must add at their registrar. Each entry has a `type` (`txt` or `cname`), a `name`, a `value`, and an edge-provider `status` (e.g. `pending`, `pending_validation`, `active`). Returns the routing `cname` pointing at `cname.squareweb.app` first, then the ownership `txt` while ownership is unverified, then one `txt` per SSL validation token (`_acme-challenge`; some certificate authorities issue two tokens under the same name, and both are required). The `cname` and ownership `txt` carry the hostname status, each SSL `txt` the certificate status; the domain is fully set up when every record without `fallback` is `active`. A record that is not `active` may carry `errors`: the edge provider's own reasons it is not validated yet. Last, flagged `fallback: true`, comes the DCV delegation: one `_acme-challenge` `cname` the owner may create INSTEAD of the SSL `txt` records (never both), which keeps working across certificate renewals. When the edge cannot be read, the last records read for the same domain (up to 6 hours old); an empty array when there are none or the custom hostname is not registered there yet. */
+            /** @description DNS records the user must add at their registrar. Each entry has a `type` (`txt` or `cname`), a `name`, a `value`, and an edge-provider `status` (e.g. `pending`, `pending_validation`, `active`). Returns the routing `cname` pointing at `cname.squareweb.app` first, then the ownership `txt` while ownership is unverified, then one `txt` per SSL validation token (`_acme-challenge`; some certificate authorities issue two tokens under the same name, and both are required). The `cname` and ownership `txt` carry the hostname status, each SSL `txt` the certificate status; the domain is fully set up when every record without `fallback` or `optional` is `active`. A record that is not `active` may carry `errors`: the edge provider's own reasons it is not validated yet. A `txt` that is not `active` may carry `observed`, what public DNS holds under its name (`match`, `mismatch`, `absent`). When the domain reaches the edge through a proxy of the owner's own that already serves HTTPS (their Cloudflare's orange cloud), the traffic `cname` carries `proxied: true` and the SSL `txt` records `optional: true`: the domain is then set up once the `cname` is `active`. Last, flagged `fallback: true`, comes the DCV delegation: one `_acme-challenge` `cname` the owner may create INSTEAD of the SSL `txt` records (never both), which keeps working across certificate renewals. When the edge cannot be read, the last records read for the same domain (up to 6 hours old); an empty array when there are none or the custom hostname is not registered there yet. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -4645,6 +5031,149 @@ export interface operations {
             };
         };
     };
+    getAppNetworkOutboundByAppId: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Application identifier. Optionally suffixed with -<workspaceId> to act on a workspace-shared application. */
+                appId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The last 15 minutes of outbound connections. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "status": "success",
+                     *       "response": {
+                     *         "window": {
+                     *           "from": "2026-11-25T14:05:00.000Z",
+                     *           "to": "2026-11-25T14:20:00.000Z"
+                     *         },
+                     *         "hosts": [
+                     *           {
+                     *             "host": "discord.com",
+                     *             "platform": "discord",
+                     *             "source": "sni",
+                     *             "protocol": "tcp",
+                     *             "connections": 42,
+                     *             "requests_per_second": 11.8,
+                     *             "bytes_out": 1843200,
+                     *             "first_seen": "2026-11-25T14:05:02.000Z",
+                     *             "last_seen": "2026-11-25T14:19:58.000Z",
+                     *             "destinations": [
+                     *               "162.159.135.232:443"
+                     *             ],
+                     *             "approx": false
+                     *           }
+                     *         ],
+                     *         "other": {
+                     *           "hosts": 12,
+                     *           "connections": 31
+                     *         },
+                     *         "connections_per_minute": [
+                     *           {
+                     *             "at": "2026-11-25T14:05:00.000Z",
+                     *             "count": 3
+                     *           },
+                     *           {
+                     *             "at": "2026-11-25T14:06:00.000Z",
+                     *             "count": 5
+                     *           }
+                     *         ]
+                     *       }
+                     *     }
+                     */
+                    "application/json": {
+                        /** @constant */
+                        status: "success";
+                        response: {
+                            window: {
+                                /** Format: date-time */
+                                from: string | null;
+                                /** Format: date-time */
+                                to: string | null;
+                            };
+                            hosts: {
+                                /** @description Hostname, or the bare IP when `source` is `ip`. */
+                                host: string;
+                                /** @description A platform Square Shield knows, e.g. `discord`. */
+                                platform: string | null;
+                                /** @enum {string|null} */
+                                source: "sni" | "quic" | "ech" | "dns" | "ip" | null;
+                                /** @enum {string|null} */
+                                protocol: "tcp" | "quic" | null;
+                                /** @description New connections in the window. */
+                                connections: number;
+                                /** @description Estimated; watched destinations only. */
+                                requests_per_second: number | null;
+                                /** @description Bytes sent; watched destinations only. */
+                                bytes_out: number | null;
+                                /** Format: date-time */
+                                first_seen: string | null;
+                                /** Format: date-time */
+                                last_seen: string | null;
+                                /** @description Up to 3 `ip:port`. Behind a `squareweb.app` or `squarecloud.app` name an IPv4 address shows only its first and last octets (`104.XXX.XXX.191:443`). */
+                                destinations: string[];
+                                approx: boolean;
+                            }[];
+                            other: {
+                                hosts: number;
+                                connections: number;
+                            };
+                            connections_per_minute: {
+                                /** Format: date-time */
+                                at: string;
+                                count: number;
+                            }[];
+                        };
+                    };
+                };
+            };
+            401: components["responses"]["AccessDenied"];
+            403: components["responses"]["ForbiddenWorkspace"];
+            404: components["responses"]["AppNotFound"];
+            /** @description The capture of outbound connections is off on the application's node. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "status": "error",
+                     *       "code": "OUTBOUND_UNAVAILABLE"
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            429: components["responses"]["RateLimitedSpecific"];
+            /** @description The node could not read the connections. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "status": "error",
+                     *       "code": "OUTBOUND_FAILED"
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            503: components["responses"]["DatabaseUnavailable"];
+        };
+    };
     getAppNetworkPerformanceByAppId: {
         parameters: {
             query: {
@@ -4914,6 +5443,21 @@ export interface operations {
                     };
                 };
             };
+            /** @description The application has no domain (a bot or worker): there is no edge cache to purge. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "status": "error",
+                     *       "code": "NO_DOMAIN"
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
             401: components["responses"]["AccessDenied"];
             403: components["responses"]["ForbiddenWorkspace"];
             404: components["responses"]["AppNotFound"];
@@ -5039,7 +5583,21 @@ export interface operations {
             };
             429: components["responses"]["RateLimitedSpecific"];
             500: components["responses"]["InternalServerError"];
-            503: components["responses"]["DatabaseUnavailable"];
+            /** @description The application's node did not answer in time or could not be reached. The action may still run: check the status before retrying. `DATABASE_UNAVAILABLE` is also possible while the platform database is unavailable. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "status": "error",
+                     *       "code": "ACTION_FAILED"
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
         };
     };
     getAppSnapshotsByAppId: {
@@ -5118,7 +5676,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Snapshot created. `url` is a signed download URL valid for 1 hour, returned only to a caller that can read snapshots (a session, or a key with `snapshots:read`): a key without it gets an empty `response`. */
+            /** @description Snapshot created. `url` is a signed download URL valid for 1 hour, returned only to a caller that can read snapshots (a session, or a key with `snapshots:read`): a key without it gets an empty `response`. The link downloads this snapshot's version only, never a newer one written to the same name; `response` is also empty in the rare case the storage could not confirm that version (the snapshot is in the listing all the same). */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -5323,7 +5881,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
-            /** @description A restore or a snapshot of this resource is already running. Wait for it to finish, then try again. */
+            /** @description A restore or a snapshot of this resource is already running: wait for it to finish, then try again. Or Square Shield suspends the application (`CONTAINER_TEMPORARILY_SUSPENDED`, refused before any file changes: a restore ends with a start): try again later. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -5333,20 +5891,22 @@ export interface operations {
                 };
             };
             413: components["responses"]["PayloadTooLarge"];
-            429: components["responses"]["RateLimitedSpecific"];
+            /** @description Rate limit hit. `code: KEEP_CALM` covers the short-term limits (1r/60s per account, 1r/120s per application): back off and retry. `code: DAILY_RESTORES_LIMIT_REACHED` means the owner used the day's restores (as many as the plan's daily snapshots): retrying is useless until the window's first restore is 24 hours old. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
             500: components["responses"]["InternalServerError"];
-            /** @description The node is under maintenance; try again in a few minutes. `DATABASE_UNAVAILABLE` is also possible while the platform database is unavailable. */
+            /** @description The node is under maintenance, or the snapshot storage could not be reached to check the snapshot (`SNAPSHOTS_UNAVAILABLE`: it is not gone); try again in a few minutes. `DATABASE_UNAVAILABLE` is also possible while the platform database is unavailable. */
             503: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    /**
-                     * @example {
-                     *       "status": "error",
-                     *       "code": "CLUSTER_MAINTENANCE_TRY_LATER"
-                     *     }
-                     */
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
@@ -5395,7 +5955,21 @@ export interface operations {
             };
             429: components["responses"]["RateLimitedSpecific"];
             500: components["responses"]["InternalServerError"];
-            503: components["responses"]["DatabaseUnavailable"];
+            /** @description The application's node did not answer in time or could not be reached. The action may still run: check the status before retrying. `DATABASE_UNAVAILABLE` is also possible while the platform database is unavailable. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "status": "error",
+                     *       "code": "ACTION_FAILED"
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
         };
     };
     getAppStatusByAppId: {
@@ -5432,7 +6006,8 @@ export interface operations {
                      *           "total": "12MB ↑ 8MB ↓",
                      *           "now": "0KB ↑ 0KB ↓"
                      *         },
-                     *         "uptime": 1716000000000
+                     *         "uptime": 1716000000000,
+                     *         "restoring": false
                      *       }
                      *     }
                      */
@@ -5502,7 +6077,21 @@ export interface operations {
             };
             429: components["responses"]["RateLimitedSpecific"];
             500: components["responses"]["InternalServerError"];
-            503: components["responses"]["DatabaseUnavailable"];
+            /** @description The application's node did not answer in time or could not be reached. The action may still run: check the status before retrying. `DATABASE_UNAVAILABLE` is also possible while the platform database is unavailable. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "status": "error",
+                     *       "code": "ACTION_FAILED"
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
         };
     };
     postDatabases: {
@@ -5622,14 +6211,17 @@ export interface operations {
     };
     getDatabasesStatus: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Limit the listing to databases shared in this workspace. */
+                workspaceId?: string;
+            };
             header?: never;
             path?: never;
             cookie?: never;
         };
         requestBody?: never;
         responses: {
-            /** @description Compact runtime stats for every database owned by the caller. */
+            /** @description Compact runtime stats for every database in the requested scope. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -5661,18 +6253,12 @@ export interface operations {
             };
             401: components["responses"]["AccessDenied"];
             403: components["responses"]["Forbidden"];
-            /** @description The database does not exist or is not owned by the caller. */
+            /** @description Database or workspace not found. */
             404: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    /**
-                     * @example {
-                     *       "status": "error",
-                     *       "code": "DATABASE_NOT_FOUND"
-                     *     }
-                     */
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
@@ -5686,7 +6272,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description Database identifier. */
+                /** @description Database identifier. Optionally suffixed with -<workspaceId> to act on a workspace-shared database. */
                 databaseId: string;
             };
             cookie?: never;
@@ -5748,7 +6334,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description Database identifier. */
+                /** @description Database identifier. Optionally suffixed with -<workspaceId> to act on a workspace-shared database. */
                 databaseId: string;
             };
             cookie?: never;
@@ -5783,19 +6369,12 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
-            /** @description A snapshot restore is running on the database. Nothing was deleted; retry once the restore finishes. */
+            /** @description A snapshot restore or a version upgrade is running on the database. Nothing was deleted; retry once it finishes. */
             409: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    /**
-                     * @example {
-                     *       "status": "error",
-                     *       "code": "RESTORE_IN_PROGRESS",
-                     *       "message": "A restore operation is currently in progress for this database."
-                     *     }
-                     */
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
@@ -5809,7 +6388,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description Database identifier. */
+                /** @description Database identifier. Optionally suffixed with -<workspaceId> to act on a workspace-shared database. */
                 databaseId: string;
             };
             cookie?: never;
@@ -5868,9 +6447,18 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
+            /** @description The database is being upgraded or restored from a snapshot. Nothing was changed; try again once it finishes. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
             413: components["responses"]["PayloadTooLarge"];
             429: components["responses"]["RateLimitedSpecific"];
-            /** @description The memory update could not be applied. */
+            /** @description The memory update could not be applied or confirmed. Retrying with the same `ram` settles it; until then the account counts the larger of the two sizes. */
             500: {
                 headers: {
                     [name: string]: unknown;
@@ -5893,7 +6481,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description Database identifier. */
+                /** @description Database identifier. Optionally suffixed with -<workspaceId> to act on a workspace-shared database. */
                 databaseId: string;
             };
             cookie?: never;
@@ -5933,7 +6521,7 @@ export interface operations {
                 };
             };
             401: components["responses"]["AccessDenied"];
-            403: components["responses"]["Forbidden"];
+            403: components["responses"]["ForbiddenWorkspace"];
             /** @description The database does not exist or is not owned by the caller. */
             404: {
                 headers: {
@@ -5959,7 +6547,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description Database identifier. */
+                /** @description Database identifier. Optionally suffixed with -<workspaceId> to act on a workspace-shared database. */
                 databaseId: string;
             };
             cookie?: never;
@@ -6000,7 +6588,7 @@ export interface operations {
                 };
             };
             401: components["responses"]["AccessDenied"];
-            403: components["responses"]["Forbidden"];
+            403: components["responses"]["ForbiddenWorkspace"];
             /** @description The database does not exist or is not owned by the caller. */
             404: {
                 headers: {
@@ -6013,6 +6601,15 @@ export interface operations {
                      *       "code": "DATABASE_NOT_FOUND"
                      *     }
                      */
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The database is being upgraded or restored from a snapshot. Nothing was rotated; try again once it finishes. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
@@ -6044,7 +6641,7 @@ export interface operations {
             };
             header?: never;
             path: {
-                /** @description Database identifier. */
+                /** @description Database identifier. Optionally suffixed with -<workspaceId> to act on a workspace-shared database. */
                 databaseId: string;
             };
             cookie?: never;
@@ -6135,7 +6732,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description Database identifier. */
+                /** @description Database identifier. Optionally suffixed with -<workspaceId> to act on a workspace-shared database. */
                 databaseId: string;
             };
             cookie?: never;
@@ -6173,7 +6770,7 @@ export interface operations {
                 };
             };
             401: components["responses"]["AccessDenied"];
-            403: components["responses"]["Forbidden"];
+            403: components["responses"]["ForbiddenWorkspace"];
             /** @description The database does not exist or is not owned by the caller. */
             404: {
                 headers: {
@@ -6213,14 +6810,14 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description Database identifier. */
+                /** @description Database identifier. Optionally suffixed with -<workspaceId> to act on a workspace-shared database. */
                 databaseId: string;
             };
             cookie?: never;
         };
         requestBody?: never;
         responses: {
-            /** @description Snapshot created. `url` is a signed download URL valid for 1 hour, returned only to a caller that can read snapshots (a session, or a key with `snapshots:read`): a key without it gets an empty `response`. */
+            /** @description Snapshot created. `url` is a signed download URL valid for 1 hour, returned only to a caller that can read snapshots (a session, or a key with `snapshots:read`): a key without it gets an empty `response`. The link downloads this snapshot's version only, never a newer one written to the same name; `response` is also empty in the rare case the storage could not confirm that version (the snapshot is in the listing all the same). */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -6262,7 +6859,7 @@ export interface operations {
                 };
             };
             401: components["responses"]["AccessDenied"];
-            403: components["responses"]["Forbidden"];
+            403: components["responses"]["ForbiddenWorkspace"];
             /** @description The database is not owned by the caller, or the snapshot could not be captured. */
             404: {
                 headers: {
@@ -6272,18 +6869,12 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
-            /** @description A snapshot restore is running on the database; try again once it finishes. */
+            /** @description A snapshot restore or a version upgrade is running on the database; try again once it finishes. */
             409: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    /**
-                     * @example {
-                     *       "status": "error",
-                     *       "code": "RESTORE_IN_PROGRESS"
-                     *     }
-                     */
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
@@ -6319,7 +6910,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description Database identifier. */
+                /** @description Database identifier. Optionally suffixed with -<workspaceId> to act on a workspace-shared database. */
                 databaseId: string;
             };
             cookie?: never;
@@ -6348,7 +6939,7 @@ export interface operations {
                 };
             };
             401: components["responses"]["AccessDenied"];
-            403: components["responses"]["Forbidden"];
+            403: components["responses"]["ForbiddenWorkspace"];
             /** @description The database does not exist or is not owned by the caller. */
             404: {
                 headers: {
@@ -6374,7 +6965,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description Database identifier. */
+                /** @description Database identifier. Optionally suffixed with -<workspaceId> to act on a workspace-shared database. */
                 databaseId: string;
             };
             cookie?: never;
@@ -6431,8 +7022,8 @@ export interface operations {
                 };
             };
             401: components["responses"]["AccessDenied"];
-            403: components["responses"]["Forbidden"];
-            /** @description The snapshot does not exist (or belongs to another database a key restricted to other resources cannot reach), the database is not owned by the caller, or the restore was rejected. */
+            403: components["responses"]["ForbiddenWorkspace"];
+            /** @description The snapshot does not exist (or belongs to another database this credential cannot reach: a key restricted to other resources, or a workspace member), the database is not owned by the caller, or the restore was rejected. */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -6441,7 +7032,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
-            /** @description A restore or a snapshot of this resource is already running. Wait for it to finish, then try again. */
+            /** @description A restore or a snapshot of this resource is already running, or the database is being moved to a new version (`UPGRADE_IN_PROGRESS`, nothing restored). Wait for it to finish, then try again. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -6451,20 +7042,22 @@ export interface operations {
                 };
             };
             413: components["responses"]["PayloadTooLarge"];
-            429: components["responses"]["RateLimitedSpecific"];
+            /** @description Rate limit hit. `code: KEEP_CALM` covers the short-term limits (1r/60s per account, 1r/120s per database): back off and retry. `code: DAILY_RESTORES_LIMIT_REACHED` means the owner used the day's restores (as many as the plan's daily snapshots): retrying is useless until the window's first restore is 24 hours old. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
             500: components["responses"]["InternalServerError"];
-            /** @description The node is under maintenance; try again in a few minutes. `DATABASE_UNAVAILABLE` is also possible while the platform database is unavailable. */
+            /** @description The node is under maintenance, or the snapshot storage could not be reached to check the snapshot (`SNAPSHOTS_UNAVAILABLE`: it is not gone); try again in a few minutes. `DATABASE_UNAVAILABLE` is also possible while the platform database is unavailable. */
             503: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    /**
-                     * @example {
-                     *       "status": "error",
-                     *       "code": "CLUSTER_MAINTENANCE_TRY_LATER"
-                     *     }
-                     */
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
@@ -6475,7 +7068,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description Database identifier. */
+                /** @description Database identifier. Optionally suffixed with -<workspaceId> to act on a workspace-shared database. */
                 databaseId: string;
             };
             cookie?: never;
@@ -6500,7 +7093,7 @@ export interface operations {
                 };
             };
             401: components["responses"]["AccessDenied"];
-            403: components["responses"]["Forbidden"];
+            403: components["responses"]["ForbiddenWorkspace"];
             /** @description The database does not exist or is not owned by the caller. */
             404: {
                 headers: {
@@ -6527,7 +7120,21 @@ export interface operations {
             };
             429: components["responses"]["RateLimitedSpecific"];
             500: components["responses"]["InternalServerError"];
-            503: components["responses"]["DatabaseUnavailable"];
+            /** @description The database's node did not answer in time or could not be reached. The action may still run: check the status before retrying. `DATABASE_UNAVAILABLE` is also possible while the platform database is unavailable. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "status": "error",
+                     *       "code": "ACTION_FAILED"
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
         };
     };
     getDatabaseStatusByDatabaseId: {
@@ -6538,7 +7145,7 @@ export interface operations {
             };
             header?: never;
             path: {
-                /** @description Database identifier. */
+                /** @description Database identifier. Optionally suffixed with -<workspaceId> to act on a workspace-shared database. */
                 databaseId: string;
             };
             cookie?: never;
@@ -6577,18 +7184,12 @@ export interface operations {
             };
             401: components["responses"]["AccessDenied"];
             403: components["responses"]["Forbidden"];
-            /** @description The database does not exist or is not owned by the caller. */
+            /** @description Database or workspace not found. */
             404: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    /**
-                     * @example {
-                     *       "status": "error",
-                     *       "code": "DATABASE_NOT_FOUND"
-                     *     }
-                     */
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
@@ -6602,7 +7203,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description Database identifier. */
+                /** @description Database identifier. Optionally suffixed with -<workspaceId> to act on a workspace-shared database. */
                 databaseId: string;
             };
             cookie?: never;
@@ -6627,7 +7228,7 @@ export interface operations {
                 };
             };
             401: components["responses"]["AccessDenied"];
-            403: components["responses"]["Forbidden"];
+            403: components["responses"]["ForbiddenWorkspace"];
             /** @description The database does not exist or is not owned by the caller. */
             404: {
                 headers: {
@@ -6654,7 +7255,21 @@ export interface operations {
             };
             429: components["responses"]["RateLimitedSpecific"];
             500: components["responses"]["InternalServerError"];
-            503: components["responses"]["DatabaseUnavailable"];
+            /** @description The database's node did not answer in time or could not be reached. The action may still run: check the status before retrying. `DATABASE_UNAVAILABLE` is also possible while the platform database is unavailable. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "status": "error",
+                     *       "code": "ACTION_FAILED"
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
         };
     };
     postGitWebhookByWebhook: {
@@ -6988,7 +7603,8 @@ export interface operations {
                      *               "available": 12288,
                      *               "used": 4096
                      *             },
-                     *             "duration": 1780615237662
+                     *             "duration": 1780615237662,
+                     *             "anchor_day": 4
                      *           },
                      *           "created_at": "2024-05-01T12:00:00.000Z"
                      *         },
@@ -7170,7 +7786,8 @@ export interface operations {
                      *               "id": "1234567890",
                      *               "name": "John Doe",
                      *               "group": "owner",
-                     *               "joinedAt": "2025-12-01T00:00:00.000Z"
+                     *               "joinedAt": "2025-12-01T00:00:00.000Z",
+                     *               "expires_at": null
                      *             }
                      *           ],
                      *           "applications": [
@@ -7198,7 +7815,7 @@ export interface operations {
             };
             401: components["responses"]["AccessDenied"];
             403: components["responses"]["Forbidden"];
-            429: components["responses"]["RateLimited"];
+            429: components["responses"]["RateLimitedSpecific"];
             500: components["responses"]["InternalServerError"];
             503: components["responses"]["DatabaseUnavailable"];
         };
@@ -7358,6 +7975,107 @@ export interface operations {
             503: components["responses"]["DatabaseUnavailable"];
         };
     };
+    patchWorkspaces: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    workspaceId: string;
+                    name?: string;
+                    icon?: {
+                        /** @enum {string} */
+                        name: "briefcase" | "buildings" | "code" | "terminal" | "rocket" | "robot" | "game-controller" | "storefront" | "shopping-cart" | "globe" | "lightning" | "flask" | "graduation-cap" | "heart" | "music-note" | "camera" | "palette" | "chat-circle" | "users-three" | "shield-check" | "database" | "cpu" | "leaf" | "star";
+                        /** @enum {string} */
+                        color: "blue" | "violet" | "pink" | "red" | "orange" | "amber" | "green" | "teal";
+                    } | null;
+                };
+            };
+        };
+        responses: {
+            /** @description Workspace updated. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "status": "success",
+                     *       "response": {
+                     *         "id": "3f2a9c1e7b4d4e6fa1c28d5e9b0f7a31",
+                     *         "name": "Acme",
+                     *         "icon": {
+                     *           "name": "rocket",
+                     *           "color": "teal"
+                     *         }
+                     *       }
+                     *     }
+                     */
+                    "application/json": {
+                        /** @constant */
+                        status: "success";
+                        response: {
+                            id?: string;
+                            name?: string;
+                            icon?: {
+                                name?: string;
+                                color?: string;
+                            };
+                        };
+                    };
+                };
+            };
+            /** @description The `workspaceId`, `name` or `icon` is malformed, or neither `name` nor `icon` was sent. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            401: components["responses"]["AccessDenied"];
+            /** @description The API key is restricted to a set of resources that does not cover this workspace. An API key can also get `MISSING_SCOPE` (lacks this operation's scope) or `RESOURCE_NOT_ALLOWED` (restricted to other resources). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "status": "error",
+                     *       "code": "RESOURCE_NOT_ALLOWED"
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description No workspace with that id is owned by the caller. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "status": "error",
+                     *       "code": "WORKSPACE_NOT_FOUND"
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            413: components["responses"]["PayloadTooLarge"];
+            429: components["responses"]["RateLimitedSpecific"];
+            500: components["responses"]["InternalServerError"];
+            503: components["responses"]["DatabaseUnavailable"];
+        };
+    };
     postWorkspacesApplications: {
         parameters: {
             query?: never;
@@ -7369,7 +8087,9 @@ export interface operations {
             content: {
                 "application/json": {
                     workspaceId: string;
-                    appId: string;
+                    appId?: string;
+                    /** @description Share several applications at once. All or nothing; repeated ids count once. */
+                    appIds?: string[];
                 };
             };
         };
@@ -7391,7 +8111,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description The `workspaceId` is missing, the application limit was reached, or the app is already shared into this workspace. */
+            /** @description The `workspaceId` is missing, `appIds` is not a list of 1 to 20 ids (or came with `appId`), the application limit was reached, or every app is already shared into this workspace. */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -7510,6 +8230,154 @@ export interface operations {
             503: components["responses"]["DatabaseUnavailable"];
         };
     };
+    postWorkspacesDatabases: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    workspaceId: string;
+                    databaseId?: string;
+                    /** @description Share several databases at once. All or nothing; repeated ids count once. */
+                    databaseIds?: string[];
+                };
+            };
+        };
+        responses: {
+            /** @description Database shared into the workspace. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "status": "success"
+                     *     }
+                     */
+                    "application/json": {
+                        /** @constant */
+                        status: "success";
+                    };
+                };
+            };
+            /** @description The `workspaceId` is missing, `databaseIds` is not a list of 1 to 20 ids (or came with `databaseId`, or neither came), the database limit was reached, or every database is already shared into this workspace. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            401: components["responses"]["AccessDenied"];
+            /** @description The API key is restricted to a set of resources that does not include this database, or lacks the database scopes the workspace members would gain. An API key can also get `MISSING_SCOPE` (lacks this operation's scope) or `RESOURCE_NOT_ALLOWED` (restricted to other resources). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Workspace or database not found, or the caller is not the workspace owner. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            413: components["responses"]["PayloadTooLarge"];
+            429: components["responses"]["RateLimitedSpecific"];
+            500: components["responses"]["InternalServerError"];
+            503: components["responses"]["DatabaseUnavailable"];
+        };
+    };
+    deleteWorkspacesDatabases: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    workspaceId: string;
+                    databaseId: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Database removed from the workspace. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "status": "success"
+                     *     }
+                     */
+                    "application/json": {
+                        /** @constant */
+                        status: "success";
+                    };
+                };
+            };
+            /** @description The `workspaceId` or `databaseId` is missing, or the database is not in the workspace. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            401: components["responses"]["AccessDenied"];
+            /** @description The API key is restricted to a set of resources that does not include this database. An API key can also get `MISSING_SCOPE` (lacks this operation's scope) or `RESOURCE_NOT_ALLOWED` (restricted to other resources). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "status": "error",
+                     *       "code": "RESOURCE_NOT_ALLOWED"
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The workspace does not exist or is not owned by the caller. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "status": "error",
+                     *       "code": "WORKSPACE_NOT_FOUND"
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            413: components["responses"]["PayloadTooLarge"];
+            429: components["responses"]["RateLimitedSpecific"];
+            500: components["responses"]["InternalServerError"];
+            503: components["responses"]["DatabaseUnavailable"];
+        };
+    };
     deleteWorkspacesLeave: {
         parameters: {
             query?: never;
@@ -7589,6 +8457,11 @@ export interface operations {
                     code: string;
                     /** @enum {string} */
                     group: "view" | "manager" | "maintain" | "admin";
+                    /**
+                     * Format: date-time
+                     * @description Optional. When the member's access ends: a date (`2026-12-31`, midnight UTC) or a date-time with its zone, in the future and at most 365 days ahead.
+                     */
+                    expires_at?: string;
                 };
             };
         };
@@ -7620,7 +8493,7 @@ export interface operations {
                 };
             };
             401: components["responses"]["AccessDenied"];
-            /** @description The API key does not cover every application in the workspace, or does not hold the scopes the requested role would grant. An API key can also get `MISSING_SCOPE` (lacks this operation's scope) or `RESOURCE_NOT_ALLOWED` (restricted to other resources). */
+            /** @description The API key does not cover every application in the workspace, or does not hold the scopes the requested role would grant. With a session, another country, browser or system than the sign-in (or, when those cannot be compared, a sign-in over 24 hours old): sign in again. An API key can also get `MISSING_SCOPE` (lacks this operation's scope) or `RESOURCE_NOT_ALLOWED` (restricted to other resources). */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -7748,12 +8621,19 @@ export interface operations {
                     workspaceId: string;
                     memberId: string;
                     /** @enum {string} */
-                    group: "view" | "manager" | "maintain" | "admin";
+                    group?: "view" | "manager" | "maintain" | "admin";
+                    /**
+                     * Format: date-time
+                     * @description When the member's access ends: a date (`2026-12-31`, midnight UTC) or a date-time with its zone, in the future and at most 365 days ahead. `null` removes the deadline.
+                     */
+                    expires_at?: string | null;
+                    /** @description Whether the member gets the workspace's alerts. The owner sets either value; a member can only turn their own off. */
+                    alerts?: boolean;
                 };
             };
         };
         responses: {
-            /** @description Member role updated. */
+            /** @description Member updated. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -7770,7 +8650,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description The `workspaceId` is missing, the role is invalid, or the caller tried to edit themselves. */
+            /** @description The `workspaceId` is missing, nothing to change was sent (`INVALID_GROUP`), the role or `expires_at` is invalid, `alerts` is not a boolean (`INVALID_INPUT`), or the owner tried to edit themselves. */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -7780,7 +8660,7 @@ export interface operations {
                 };
             };
             401: components["responses"]["AccessDenied"];
-            /** @description The API key does not cover every application in the workspace, or does not hold the scopes the requested role would grant. An API key can also get `MISSING_SCOPE` (lacks this operation's scope) or `RESOURCE_NOT_ALLOWED` (restricted to other resources). */
+            /** @description The API key does not cover every application in the workspace, or does not hold the scopes the requested role would grant, or the scopes of the role of a member whose deadline it extends (`SCOPE_NOT_GRANTABLE`). With a session, a role that grants the member something new (not a downgrade), or a later deadline or none, from another country, browser or system than the sign-in (or, when those cannot be compared, a sign-in over 24 hours old): sign in again. An API key can also get `MISSING_SCOPE` (lacks this operation's scope) or `RESOURCE_NOT_ALLOWED` (restricted to other resources). */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -7789,7 +8669,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
-            /** @description The workspace does not exist or is not owned by the caller, or `memberId` is missing or not a member of it. */
+            /** @description The workspace does not exist or is not owned by the caller (also what a member gets for anything but turning their own `alerts` off, `alerts: true` included: only the owner turns them on), or `memberId` is missing or not a member of it. */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -7887,7 +8767,8 @@ export interface operations {
                      *             "id": "1234567890",
                      *             "name": "John Doe",
                      *             "group": "owner",
-                     *             "joinedAt": "2025-12-01T00:00:00.000Z"
+                     *             "joinedAt": "2025-12-01T00:00:00.000Z",
+                     *             "expires_at": null
                      *           }
                      *         ],
                      *         "applications": [
@@ -7901,7 +8782,11 @@ export interface operations {
                      *             "custom": null
                      *           }
                      *         ],
-                     *         "createdAt": "2025-12-01T00:00:00.000Z"
+                     *         "createdAt": "2025-12-01T00:00:00.000Z",
+                     *         "owner_features": {
+                     *           "network_analytics": false,
+                     *           "activity": true
+                     *         }
                      *       }
                      *     }
                      */

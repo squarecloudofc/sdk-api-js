@@ -2,10 +2,8 @@ name: CI
 
 on:
   pull_request:
-  push:
-    branches:
-      - main
-  workflow_call:  # release.yml runs these checks before publishing
+  # No push trigger: release.yml runs these checks on every push to main
+  workflow_call:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -22,8 +20,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # The supported floor and the latest LTS
-        node-version: [22, 24]
+        # Every LTS line from the supported floor up
+        node-version: [22, 24, 26]
     steps:
       - name: Checkout Repo
         uses: actions/checkout@v7

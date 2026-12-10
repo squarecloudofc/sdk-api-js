@@ -3,12 +3,17 @@
  *
  * The union lists every code the Square Cloud API documents, the deprecated codes it
  * replaced, and the codes the SDK produces itself. The API can add codes, so treat an
- * unknown code as a generic failure of its HTTP status. Errors from `ai.chat()` use
- * lowercase OpenAI codes instead, such as `access_denied`, `rate_limit_exceeded`,
- * `weekly_limit_reached` and `server_overloaded`.
+ * unknown code as a generic failure of its HTTP status. Errors from `ai.chat()`
+ * and `ai.decide()` use lowercase OpenAI codes instead, such as `access_denied`,
+ * `rate_limit_exceeded`, `weekly_limit_reached` and `server_overloaded`.
  */
 export type ErrorCode =
 	| "ACCESS_DENIED"
+	/**
+	 * 409 when start, stop or restart was refused. 503 when no answer came in time, so
+	 * the action may still have run. Check the status before you try again. The SDK does
+	 * not retry it.
+	 */
 	| "ACTION_FAILED"
 	| "AI_DAILY_LIMIT_REACHED"
 	| "AI_MAX_CONCURRENT_STREAMS"
@@ -37,7 +42,15 @@ export type ErrorCode =
 	| "CONTAINER_NETWORK_CONFLICT"
 	| "CONTAINER_NOT_FOUND"
 	| "CONTAINER_TEMPORARILY_SUSPENDED"
+	/**
+	 * 429 from `snapshots.restore()` when you have used today's restores, which are as
+	 * many as your plan's daily snapshots, for applications and databases together. Trying
+	 * again does not help until a restore from the last 24 hours ages out.
+	 */
+	| "DAILY_RESTORES_LIMIT_REACHED"
 	| "DAILY_SNAPSHOTS_LIMIT_REACHED"
+	| "DATABASES_LIMIT_REACHED"
+	| "DATABASE_ALREADY_IN_WORKSPACE"
 	| "DATABASE_CREATION_FAILED"
 	| "DATABASE_NOT_FOUND"
 	| "DATABASE_NOT_RUNNING"
@@ -57,6 +70,12 @@ export type ErrorCode =
 	 */
 	| "ENV_BUSY"
 	| "ENV_CONTENT_TOO_LONG"
+	/**
+	 * 409 from `envs.set()` and `envs.delete()` when the application's `.env` file cannot
+	 * be read, for example because a quote is never closed. `envs.replace()` rewrites the
+	 * file and fixes it.
+	 */
+	| "ENV_FILE_UNPARSEABLE"
 	| "ENV_NAME_TOO_LONG"
 	/**
 	 * 502 from `deploys.linkGithubApp()` when GitHub did not confirm the branch. It is
@@ -77,11 +96,13 @@ export type ErrorCode =
 	| "INSUFFICIENT_MEMORY"
 	| "INTERNAL_SERVER_ERROR"
 	| "INVALID_ACCESS_TOKEN"
+	| "INVALID_APP_IDS"
 	| "INVALID_AUTORESTART"
 	| "INVALID_BRANCH_LENGTH"
 	| "INVALID_CODE"
 	| "INVALID_CONTENT"
 	| "INVALID_CONTENT_TYPE"
+	| "INVALID_DATABASE_IDS"
 	| "INVALID_DATABASE_TYPE"
 	| "INVALID_DATABASE_VERSION"
 	| "INVALID_DESCRIPTION"
@@ -89,10 +110,12 @@ export type ErrorCode =
 	| "INVALID_DOMAIN"
 	| "INVALID_ENCODING"
 	| "INVALID_ENV_CONTENT"
+	| "INVALID_EXPIRES_AT"
 	| "INVALID_FILE"
 	| "INVALID_FILENAME"
 	| "INVALID_FILTER"
 	| "INVALID_GROUP"
+	| "INVALID_ICON"
 	/**
 	 * 400 from the API for a malformed id. The SDK also throws it with status 0, before
 	 * sending, for an id that is empty, `.` or `..`.
@@ -119,15 +142,25 @@ export type ErrorCode =
 	| "MISSING_PARAMETERS"
 	| "MISSING_REQUIRED_FIELDS"
 	| "MISSING_SCOPE"
+	/** 400 from `network.setDomain()` for an application that is not a website. */
+	| "NOT_A_WEBSITE"
 	| "NO_CUSTOM_DOMAIN"
+	/** 400 from `network.purgeCache()` for an application without a domain. */
+	| "NO_DOMAIN"
 	| "NO_UPDATE_DATA"
+	/** 500 from `network.outbound()` when the connections could not be read. */
+	| "OUTBOUND_FAILED"
+	/** 409 from `network.outbound()` when connection capture is off for the application. */
+	| "OUTBOUND_UNAVAILABLE"
 	| "PAYLOAD_TOO_LARGE"
 	| "PERMISSION_DENIED"
 	| "PURGE_CACHE_FAILED"
 	/**
 	 * 429 when you exceed a rate limit. It can block your account, API key or IP for
 	 * about 30 minutes, and it is also the limit of the `apps.network` methods and of
-	 * `account.snapshots()`. The SDK never retries it.
+	 * `account.snapshots()`. `files.read()` also answers it when too many reads run at
+	 * once, and then it clears as soon as your other reads finish. The SDK never retries
+	 * it.
 	 */
 	| "RATE_LIMITED"
 	| "READ_FAILED"
@@ -144,9 +177,9 @@ export type ErrorCode =
 	| "RESET_FAILED"
 	| "RESOURCE_NOT_ALLOWED"
 	/**
-	 * 409 from delete, start, stop, restart, snapshot create and snapshot restore while a
-	 * snapshot is being restored. Try again when the restore ends. The SDK does not
-	 * retry it. The API used to answer 403 on delete and on database start and stop.
+	 * 409 while a snapshot is being restored, from delete, start, stop, restart,
+	 * `commit()`, snapshot create and restore, and the database's `update()` and
+	 * `resetCredentials()`. Try again when the restore ends. The SDK does not retry it.
 	 */
 	| "RESTORE_IN_PROGRESS"
 	| "RESTORE_INTERRUPTED"
@@ -171,14 +204,24 @@ export type ErrorCode =
 	 */
 	| "SNAPSHOTS_UNAVAILABLE"
 	| "STATIC_APP_ENV_NOT_SUPPORTED"
-	| "STORAGE_UPLOAD_FAILED"
+	/**
+	 * 400 from `files.write()` when it writes a website's configuration file without a
+	 * `SUBDOMAIN`.
+	 */
+	| "SUBDOMAIN_REQUIRED"
 	| "TOO_MANY_ENV_VARS"
 	| "UNABLE_TO_FETCH_ANALYTICS"
 	| "UNABLE_TO_FETCH_ERRORS"
 	| "UNABLE_TO_FETCH_PERFORMANCE"
+	/**
+	 * 409 from a database's `update()`, `delete()`, `resetCredentials()`, snapshot create
+	 * and snapshot restore while its engine is being upgraded. Try again when the upgrade
+	 * ends.
+	 */
+	| "UPGRADE_IN_PROGRESS"
 	| "UPGRADE_REQUIRED"
+	/** 400 when an upload was cut off before it ended. Send it again. */
 	| "UPLOAD_ABORTED"
-	| "UPLOAD_BUSY"
 	| "UPLOAD_FAILED"
 	| "VALIDATION_FAILED"
 	| "VALIDATION_TIMEOUT"
@@ -188,6 +231,19 @@ export type ErrorCode =
 	| "WRITE_FAILED"
 	/** 421. No method of this SDK receives it. It is listed because the API documents it. */
 	| "WRONG_HOST"
+	// Codes of Square Cloud features that an API key cannot reach, such as the dashboard's
+	// database explorer. No method of this SDK receives them. They are listed because the
+	// API documents them.
+	| "EXPLORER_BUSY"
+	| "EXPLORER_FAILED"
+	| "EXPLORER_INVALID_INPUT"
+	| "EXPLORER_NO_PRIMARY_KEY"
+	| "EXPLORER_NOT_FOUND"
+	| "EXPLORER_ROW_NOT_FOUND"
+	| "EXPLORER_TIMEOUT"
+	| "EXPLORER_UNSUPPORTED"
+	| "REAUTH_REQUIRED"
+	| "RETROSPECTIVE_NOT_FOUND"
 	// Deprecated codes. The API no longer sends them, and they stay so that existing
 	// code keeps compiling.
 	/** @deprecated The API now sends `RATE_LIMITED` instead. */
@@ -196,6 +252,10 @@ export type ErrorCode =
 	| "RATE_LIMIT_EXCEEDED"
 	/** @deprecated The API no longer sends it, because every application now has metrics. */
 	| "METRICS_NOT_SUPPORTED"
+	/** @deprecated The API no longer sends it, so the SDK no longer retries it. */
+	| "UPLOAD_BUSY"
+	/** @deprecated The API no longer sends it. */
+	| "STORAGE_UPLOAD_FAILED"
 	// Codes the SDK produces itself, with status 0 unless noted.
 	/** No complete response arrived, for example because of a DNS failure or a dropped connection. */
 	| "NETWORK_ERROR"

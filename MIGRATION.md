@@ -2,6 +2,8 @@
 
 v6 is a rewrite. It has one flat client, returns plain data instead of classes, takes ids as the first argument and throws one error class. Most changes are mechanical.
 
+Upgrading from 6.1? Code keeps running as before, and TypeScript can only flag reads of `Database.port` and `ChatMessage.content`, whose types widen. See [From 6.1 to 6.2](#from-61-to-62) for what is new.
+
 ## At a glance
 
 | v5 | v6 |
@@ -137,6 +139,28 @@ catch (e) {
 - `snapshots.create()` returns `{ pending: true }` on a 202 instead of throwing.
 - String results are never `undefined`. `setWebhook` and `resetCredentials("certificate")` return `""` when the API sends none, and `deploys.current()` returns `{}`.
 - `realtime()` reopens the stream when the connection drops and when the API sends `REALTIME_RECONNECT`, up to 3 times in a row and at least 5.5 seconds apart.
-- The SDK retries network errors on GET calls and 503 `UPLOAD_BUSY` and `ANALYTICS_BUSY`, plus `DATABASE_UNAVAILABLE` on GET calls, with backoff. It never retries a 429. `DATABASE_UNAVAILABLE` can arrive after a change was applied, so retry your own idempotent changes yourself.
+- The SDK retries network errors on GET calls and 503 `ANALYTICS_BUSY`, plus `DATABASE_UNAVAILABLE` on GET calls, with backoff. It never retries a 429. `DATABASE_UNAVAILABLE` can arrive after a change was applied, so retry your own idempotent changes yourself.
 - An id that is empty, `.` or `..` throws `INVALID_ID` before anything is sent.
 - Query values that are `undefined`, `""` or `false` are not sent.
+
+## From 6.1 to 6.2
+
+6.2 only adds to 6.1. Code written for 6.1 keeps running, and only the first two items below can need a change, in TypeScript.
+
+| Area | New in 6.2 |
+|---|---|
+| AI | `api.ai.decide(request)` answers typed questions about some content. `ChatRequest` gains `stop`, `reasoning_effort` and message `content` as text parts. |
+| Network | `api.apps.network.outbound(appId)` lists the hosts an application connected to in the last 15 minutes. `DNSRecord` gains `proxied`, `optional` and `observed`. |
+| Workspaces | `api.workspaces.update(id, { name, icon })`, and `api.workspaces.databases.add()` and `remove()` to share databases. `members.add()` takes `{ expiresAt }`. `members.update()` takes a role, as before, or `{ group, expiresAt, alerts }`. `workspaces.apps.add()` takes one id, as before, or a list. `Workspace` gains `databases`, `icon` and `owner_features`, and each member `expires_at`, `alerts` and `last_active_at`. |
+| Databases | `api.databases.statusAll({ workspaceId })`, and composite ids, `<databaseId>-<workspaceId>`, for databases shared with you. |
+| Account | `Plan.anchor_day`, the plan's due day. |
+| Errors | 24 more codes in `ErrorCode`, such as `DAILY_RESTORES_LIMIT_REACHED`, `UPGRADE_IN_PROGRESS`, `ENV_FILE_UNPARSEABLE`, `SUBDOMAIN_REQUIRED`, `NOT_A_WEBSITE` and `NO_DOMAIN`. |
+
+Worth a look:
+
+- `Database.port` is optional. The API leaves it out for a workspace Viewer or Manager, so TypeScript code that reads it should handle `undefined`.
+- `ChatMessage.content` can also be an array of text parts. Code that reads a message's content back should check which form it holds.
+- The SDK no longer retries 503 `UPLOAD_BUSY`, because the API no longer sends it. `UPLOAD_BUSY` and `STORAGE_UPLOAD_FAILED` stay in `ErrorCode`, marked deprecated.
+- `databases.resetCredentials()` has a timeout of at least 120 seconds, because a new certificate restarts the database.
+- `start()`, `stop()` and `restart()` can throw 503 `ACTION_FAILED` when no answer came in time and the action may still have run. A refusal is still 409, so check `code` rather than only `status`.
+- The API answers some failures with new codes: 400 `SUBDOMAIN_REQUIRED` from `files.write()` instead of `CANNOT_SET_SUBDOMAIN`, 400 `NO_DOMAIN` from `network.purgeCache()` instead of 500 `PURGE_CACHE_FAILED`, and 409 `UPGRADE_IN_PROGRESS` or `RESTORE_IN_PROGRESS` from a database's `delete()` and `resetCredentials()` instead of `DELETE_FAILED` and `RESET_FAILED`.

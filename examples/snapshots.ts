@@ -15,7 +15,7 @@ if (snapshot.pending) {
 	// The link is valid for 1 hour, and it is "" for a key without snapshots:read.
 	// The download streams to disk and is never held in memory.
 	const zip = await api.downloadSnapshot(snapshot.url);
-	await zip.pipeTo(Writable.toWeb(createWriteStream("backup.zip")));
+	await zip.pipeTo(Writable.toWeb(createWriteStream("snapshot.zip")));
 }
 
 // ─── List and restore ─────────────────────────────────────────────────────────

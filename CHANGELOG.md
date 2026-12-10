@@ -1,5 +1,37 @@
 # @squarecloud/api
 
+## 6.2.0
+
+### Minor Changes
+
+- Adds typed AI decisions, outbound connections, workspace databases and member deadlines, and follows the latest Square Cloud API. The SDK now covers all 74 operations of the Square Cloud API. Every change is additive at runtime. Only two types widen, `Database.port` and `ChatMessage.content`, so TypeScript code that reads them may need a check.
+  
+  **Added**
+  
+  - `ai.decide(request)` answers typed questions about some content, for classification, routing, moderation and scoring. Each question is yes or no (`noul`), one of several options (`choice`) or a level on a scale (`score`), and each answer comes with its probabilities. It shares the plan's AI limits with `ai.chat()`, and its timeout is at least 120 seconds.
+  - `apps.network.outbound(appId)` lists the hosts an application connected to in the last 15 minutes, with the connections, the estimated request rate and the bytes sent to each. It works for every application, not only websites.
+  - `workspaces.update(workspaceId, { name, icon })` renames a workspace or changes its icon, and returns the workspace's `id`, `name` and `icon`.
+  - `workspaces.databases.add(workspaceId, databaseId | databaseIds)` and `workspaces.databases.remove(workspaceId, databaseId)` share your databases in a workspace. Members reach a shared database through the composite id `<databaseId>-<workspaceId>`.
+  - `workspaces.members.add()` takes `{ expiresAt }`, and `workspaces.members.update()` takes a role, as before, or `{ group, expiresAt, alerts }`. `expiresAt` takes a date, a date and time with its time zone, or a `Date`, and `null` removes the deadline.
+  - `workspaces.apps.add()` takes one id, as before, or a list of up to 20, shared all or nothing.
+  - `databases.statusAll({ workspaceId })` lists the databases shared in a workspace.
+  - New types `Decision`, `DecisionRequest`, `DecisionQuestion`, `DecisionAnswer`, `OutboundConnections`, `WorkspaceIcon`, `WorkspaceUpdate`, `WorkspaceUpdated` and `WorkspaceMemberUpdate`.
+  - New fields `Plan.anchor_day`, `DNSRecord.proxied`, `optional` and `observed`, `Workspace.databases`, `icon` and `owner_features`, the members' `expires_at`, `alerts` and `last_active_at`, and `ChatRequest.stop` and `reasoning_effort`. `ChatMessage.content` can also be an array of text parts, which widens the type.
+  - `ErrorCode` gains 24 codes: `DAILY_RESTORES_LIMIT_REACHED`, `DATABASES_LIMIT_REACHED`, `DATABASE_ALREADY_IN_WORKSPACE`, `ENV_FILE_UNPARSEABLE`, `INVALID_APP_IDS`, `INVALID_DATABASE_IDS`, `INVALID_EXPIRES_AT`, `INVALID_ICON`, `NOT_A_WEBSITE`, `NO_DOMAIN`, `OUTBOUND_FAILED`, `OUTBOUND_UNAVAILABLE`, `SUBDOMAIN_REQUIRED` and `UPGRADE_IN_PROGRESS`, plus `REAUTH_REQUIRED`, `RETROSPECTIVE_NOT_FOUND` and eight `EXPLORER_*` codes that no method of the SDK receives.
+  
+  **Changed**
+  
+  - `Database.port` is optional, because a workspace Viewer or Manager gets a shared database without it.
+  - `databases.resetCredentials()` has a timeout of at least 120 seconds, because a new certificate restarts the database and can take up to 30 seconds.
+  - The SDK no longer retries 503 `UPLOAD_BUSY`, which the API no longer sends. `UPLOAD_BUSY` and `STORAGE_UPLOAD_FAILED` are deprecated and stay in `ErrorCode`.
+  - `start()`, `stop()` and `restart()` can throw 503 `ACTION_FAILED` when no answer came in time and the action may still have run. A refusal is still 409.
+  - The docs cover the API's newer behavior: the daily restore limit, 409 `CONTAINER_TEMPORARILY_SUSPENDED` and `UPGRADE_IN_PROGRESS` and 503 `SNAPSHOTS_UNAVAILABLE` on restore, the 429 of too many file reads at once, the developer role `maintain`, the restricted files a Maintainer cannot see, the database restart on a new RAM size, `ENV_FILE_UNPARSEABLE`, `SUBDOMAIN_REQUIRED`, `NOT_A_WEBSITE`, `NO_DOMAIN`, multiline environment variable values, the domain claim limits, and deployments that need the Manager role.
+  
+  **Fixed**
+  
+  - A listed snapshot's `url` was documented as valid for 1 hour. Listings are cached, so a listed link can have as little as about 15 minutes left. A link from `create()` is still valid for 1 hour.
+  - `ai.chat()` said that streaming is not supported. The API supports it, and it is this SDK that does not stream.
+
 ## 6.1.0
 
 ### Minor Changes

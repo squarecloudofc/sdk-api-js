@@ -261,7 +261,7 @@ function zip(files: Record<string, string>) {
 	return new Uint8Array(Buffer.concat([...local, directory, end]));
 }
 
-test("live: all 69 operations", {
+test("live: all 74 operations", {
 	skip: !KEY && "SQUARECLOUD_API_KEY is not set",
 }, async (t) => {
 	const api = new SquareCloudAPI(KEY as string, { fetch: paced });
@@ -656,6 +656,12 @@ test("live: all 69 operations", {
 			await gated(t, "apps.network.setDomain", () =>
 				api.apps.network.setDomain(appId, "@"),
 			);
+			// Any application, website or not: 409 when capture is off on its node
+			const outbound = await okOr(
+				() => api.apps.network.outbound(appId),
+				"OUTBOUND_UNAVAILABLE",
+			);
+			if (outbound) assert.ok(Array.isArray(outbound.hosts));
 		});
 
 		await t.test("5. snapshots", async (t) => {
@@ -709,7 +715,12 @@ test("live: all 69 operations", {
 					assert.equal(created.name, NAME);
 					assert.equal((await calm(() => api.workspaces.get(id))).name, NAME);
 				} else await rejects4xx(() => api.workspaces.get(id));
-				await either(() => api.workspaces.apps.add(id, appId));
+				await either(() =>
+					api.workspaces.update(id, {
+						icon: { name: "rocket", color: "teal" },
+					}),
+				);
+				await either(() => api.workspaces.apps.add(id, [appId]));
 				if (created) {
 					const ws = await calm(() => api.workspaces.get(id));
 					assert.ok(ws.applications.some((app) => app.id === appId));
@@ -723,7 +734,14 @@ test("live: all 69 operations", {
 						api.apps.statusAll({ workspaceId: id }),
 					);
 					assert.ok(statuses.some((s) => s.id === appId));
+					assert.deepEqual(
+						await calm(() => api.databases.statusAll({ workspaceId: id })),
+						[],
+					);
 				}
+				// No database of this run exists yet: both refuse a missing one
+				await rejects4xx(() => api.workspaces.databases.add(id, NO_ID));
+				await rejects4xx(() => api.workspaces.databases.remove(id, NO_ID));
 				await either(() => api.workspaces.apps.remove(id, appId));
 				await rejects4xx(() =>
 					api.workspaces.members.add(id, "invalid", "view"),
@@ -892,6 +910,13 @@ test("live: all 69 operations", {
 			assert.equal(typeof completion.model, "string");
 			assert.equal(typeof completion.usage.total_tokens, "number");
 		}
+		const decision = await gated(t, "ai.decide", () =>
+			api.ai.decide({
+				state: "The checkout page crashes after paying.",
+				questions: { is_bug: { type: "noul" } },
+			}),
+		);
+		if (decision) assert.ok(decision.answers.is_bug, "one answer per question");
 	});
 
 	await t.test("account is left clean", async () => {
@@ -912,7 +937,7 @@ test("live: all 69 operations", {
 		);
 	assert.deepEqual(leaks, [], "every resource was deleted");
 	// Every operation was reached, by success or by an asserted error
-	assert.equal(operations.length, 69);
+	assert.equal(operations.length, 74);
 	if (appId)
 		assert.deepEqual(
 			operations.filter(({ key }) => !touched.has(key)).map(({ key }) => key),

@@ -22,8 +22,9 @@ export type SquareCloudAPIOptions = {
 	 * The timeout of each attempt, in milliseconds. The default is 30000.
 	 *
 	 * @remarks Calls that can take more than a minute have a timeout of at least
-	 * 120 seconds: start, stop and restart, `databases.create()`, snapshot `create()`
-	 * and `restore()`, and `ai.chat()`. Uploads, a `files.write()` of more than 1 MiB
+	 * 120 seconds: start, stop and restart, `databases.create()`,
+	 * `databases.resetCredentials()`, snapshot `create()` and `restore()`, `ai.chat()`
+	 * and `ai.decide()`. Uploads, a `files.write()` of more than 1 MiB
 	 * and `downloadSnapshot()` have no timeout, so pass a `signal` to cancel them.
 	 * `realtime()` is timed only until the stream opens. A value of 0 or less,
 	 * `Infinity`, or 2^31 or more disables every timeout, including the 120-second
@@ -35,8 +36,7 @@ export type SquareCloudAPIOptions = {
 	 * value means no retries.
 	 *
 	 * @remarks The SDK retries only failures that are safe to repeat: network errors on
-	 * GET calls, 503 `UPLOAD_BUSY` and `ANALYTICS_BUSY`, and 503
-	 * `DATABASE_UNAVAILABLE` on GET calls. It waits longer before each new attempt. It
+	 * GET calls, 503 `ANALYTICS_BUSY`, and 503 `DATABASE_UNAVAILABLE` on GET calls. It waits longer before each new attempt. It
 	 * never retries a 429, because `RATE_LIMITED` can block you for about 30 minutes.
 	 * A 503 `DATABASE_UNAVAILABLE` can arrive after a change was applied, so retry
 	 * your own idempotent changes yourself.
@@ -74,6 +74,13 @@ export type Plan = {
 	 * active plan.
 	 */
 	duration: number | null;
+	/**
+	 * The plan's due day, from 1 to 31, in Brasília time. Each period ends on this day,
+	 * or on the last day of a month that does not have it. It is omitted on a plan that
+	 * has not renewed since the field was introduced, and then the day of `duration`
+	 * applies.
+	 */
+	anchor_day?: number;
 };
 
 /** Your Square Cloud user. */
@@ -195,7 +202,7 @@ export type ServiceStatus = {
 /** Which snapshots `account.snapshots()` lists: those of your applications or of your databases. */
 export type SnapshotScope = "applications" | "databases";
 
-/** A backup of an application or database that you can download or restore. */
+/** A snapshot of an application or database that you can download or restore. */
 export type Snapshot = {
 	/**
 	 * The snapshot id that `snapshots.restore()` takes, in the form
@@ -210,7 +217,11 @@ export type Snapshot = {
 	key: string;
 	/** The snapshot version that `snapshots.restore()` takes. */
 	version_id: string;
-	/** A signed download URL, valid for 1 hour. Pass it to `downloadSnapshot()`. */
+	/**
+	 * A signed download URL. Pass it to `downloadSnapshot()`. Listings are cached, so a
+	 * listed link can have as little as about 15 minutes left. Download soon after you
+	 * list, and list again when a link has expired.
+	 */
 	url: string;
 	/** The database engine or application language. It is `null` on old snapshots. */
 	runtime?: string | null;
@@ -257,7 +268,14 @@ export type SnapshotRestoreState = {
 	 * after it ends. `none` means there was no restore in the last hour.
 	 */
 	state: "none" | "queued" | "running" | "success" | "error";
-	/** The current step while the restore runs, and `done` once it has ended. */
+	/**
+	 * The current step while the restore runs. Every restore starts at `queued` and
+	 * `inspect`, and ends at `done`, or at `interrupted` when it was cut off. An
+	 * application goes through `download`, `preflight`, `verify`, `lock`, `stop`, `wipe`,
+	 * `unzip` and `start`. A database goes through `download`, `preflight`, `verify`,
+	 * `pull`, `unzip`, `stop`, `init`, `load`, `start` and `cleanup`, plus `recovery`
+	 * for some MySQL and MongoDB snapshots.
+	 */
 	step?: string;
 	/** Why the restore failed, such as `SNAPSHOT_CORRUPT`. It is present when `state` is `error`. */
 	code?: string;
@@ -703,9 +721,69 @@ export type DNSRecord = {
 	errors?: string[];
 	/**
 	 * `true` on the one `_acme-challenge` CNAME record that you can create instead of
-	 * every SSL TXT record.
+	 * every SSL TXT record. It does not count when you check whether the domain is ready.
 	 */
 	fallback?: boolean;
+	/**
+	 * `true` on the traffic CNAME record when the domain reaches Square Cloud through
+	 * your own proxy, which already serves HTTPS for it. The SSL records are then
+	 * `optional`.
+	 */
+	proxied?: boolean;
+	/**
+	 * `true` on the SSL TXT records while the domain is `proxied`. You need them only if
+	 * you turn the proxy off, and they do not count when you check whether the domain
+	 * is ready.
+	 */
+	optional?: boolean;
+	/**
+	 * What public DNS holds for a TXT record that is not active yet: `match` when your
+	 * value is published and only validation is pending, `mismatch` when the name holds
+	 * another value, usually an old one to replace, and `absent` when nothing is
+	 * published there yet. It is omitted when public DNS could not be read.
+	 */
+	observed?: "match" | "mismatch" | "absent";
+};
+
+/**
+ * The connections your application opened in the last 15 minutes, from
+ * `network.outbound()`. Times are ISO 8601 strings.
+ */
+export type OutboundConnections = {
+	/** The time window. Each end is `null` when the window is empty. */
+	window: { from: string | null; to: string | null };
+	/** One item per destination, at most 64. A stopped application has none. */
+	hosts: {
+		/** The hostname, or the bare IP address when `source` is `ip`. */
+		host: string;
+		/** A platform that Square Cloud recognizes, such as `discord`, or `null`. */
+		platform: string | null;
+		/**
+		 * Where the hostname came from: `sni`, `quic` or `ech` from the connection's
+		 * handshake, `dns` from a lookup, or `ip` when there was no name.
+		 */
+		source: "sni" | "quic" | "ech" | "dns" | "ip" | null;
+		protocol: "tcp" | "quic" | null;
+		/** The new connections in the window. */
+		connections: number;
+		/** The estimated requests per second, or `null` for an unwatched destination. */
+		requests_per_second: number | null;
+		/** The bytes sent, or `null` for an unwatched destination. */
+		bytes_out: number | null;
+		first_seen: string | null;
+		last_seen: string | null;
+		/**
+		 * Up to 3 destinations as `ip:port`. Behind a Square Cloud hostname, an IPv4
+		 * address shows only its first and last parts.
+		 */
+		destinations: string[];
+		/** `true` when the counts are approximate. */
+		approx: boolean;
+	}[];
+	/** The destinations past the first 64, counted together. */
+	other: { hosts: number; connections: number };
+	/** The new connections in each minute of the window. */
+	connections_per_minute: { at: string; count: number }[];
 };
 
 // Databases
@@ -724,8 +802,11 @@ export type Database = {
 	/** The memory allocated to the database, in MB. */
 	ram: number;
 	type: DatabaseType;
-	/** The TCP port the database listens on. */
-	port: number;
+	/**
+	 * The TCP port the database listens on. It is omitted for a workspace Viewer or
+	 * Manager, whose role does not reach the database's data.
+	 */
+	port?: number;
 	created_at: string;
 };
 
@@ -734,8 +815,8 @@ export type DatabaseCreate = {
 	/** The name, 1 to 32 characters. */
 	name: string;
 	/**
-	 * The memory in MB, as a whole number. A fraction or a string throws 400
-	 * `INVALID_MEMORY`.
+	 * The memory in MB, as a whole number of at most 32768. A fraction or a string
+	 * throws 400 `INVALID_MEMORY`.
 	 */
 	memory: number;
 	type: DatabaseType;
@@ -768,7 +849,12 @@ export type DatabaseCreated = {
 /** The changes `databases.update()` applies. Pass at least one field. */
 export type DatabaseUpdate = {
 	name?: string;
-	/** The new memory, in MB. */
+	/**
+	 * The new memory in MB, as a whole number. It must be at least the engine's minimum,
+	 * 1024 MB for MongoDB, PostgreSQL and MySQL and 512 MB for Redis, and at most 32768.
+	 * A new value restarts PostgreSQL, MySQL and Redis, which drops their connections.
+	 * MongoDB is resized without a restart.
+	 */
 	ram?: number;
 };
 
@@ -778,13 +864,54 @@ export type DatabaseUpdate = {
 export type WorkspaceCreated = { id: string; name: string };
 
 /**
- * A member's role in a workspace. `admin` can manage everything. `maintain` can also
- * commit, start and stop applications, and manage files, DNS and the cache.
- * `manager` can monitor applications and start and stop them. `view` can only read.
+ * A member's role in a workspace. `admin` can manage everything, including snapshot
+ * restores. `maintain` is the developer role: it can commit, start and stop
+ * applications, manage files, DNS, the cache and environment variables, create and list
+ * snapshots, and reach the data of shared databases. `manager` can monitor applications
+ * and databases and start and stop them. `view` can only read.
  */
 export type WorkspaceGroup = "admin" | "maintain" | "manager" | "view";
 
-/** A workspace, with its members and shared applications. */
+/**
+ * A workspace's icon. `name` is one of the API's icon names, such as `rocket`, and
+ * `color` one of its colors, such as `teal`. Any other value throws 400 `INVALID_ICON`.
+ */
+export type WorkspaceIcon = { name: string; color: string };
+
+/** The changes `workspaces.update()` applies. Pass at least one field. */
+export type WorkspaceUpdate = {
+	/** The new name: 1 to 32 letters, numbers, spaces, hyphens or underscores. */
+	name?: string;
+	/** The new icon, or `null` to remove it. */
+	icon?: WorkspaceIcon | null;
+};
+
+/** The workspace after `workspaces.update()`. */
+export type WorkspaceUpdated = {
+	id: string;
+	name: string;
+	/** The icon. It is omitted or `null` when none is set. */
+	icon?: WorkspaceIcon | null;
+};
+
+/** The changes `workspaces.members.update()` applies. Pass at least one field. */
+export type WorkspaceMemberUpdate = {
+	/** The new role. */
+	group?: WorkspaceGroup;
+	/**
+	 * When the member's access ends, as a date such as `"2026-12-31"` (midnight UTC), a
+	 * date and time with its time zone, or a `Date`. It must be in the future and at
+	 * most 365 days ahead. `null` removes the deadline.
+	 */
+	expiresAt?: DateInput | null;
+	/**
+	 * Whether the member gets the workspace's alerts. A member can turn off their own
+	 * alerts, and only the owner can turn them on.
+	 */
+	alerts?: boolean;
+};
+
+/** A workspace, with its members and shared applications and databases. */
 export type Workspace = {
 	/** 32 hexadecimal characters. Older workspaces keep a 40-character id. */
 	id: string;
@@ -798,6 +925,12 @@ export type Workspace = {
 		name: string | null;
 		group: WorkspaceGroup | "owner";
 		joinedAt: string;
+		/** When the member's access ends, or `null` when it does not expire. */
+		expires_at?: string | null;
+		/** Whether the member gets the workspace's alerts. It is present on your own row and for the owner. */
+		alerts?: boolean;
+		/** The member's last activity, or `null` when unknown. Only the owner and admins see it. */
+		last_active_at?: string | null;
 	}[];
 	applications: {
 		id: string;
@@ -813,15 +946,34 @@ export type Workspace = {
 		/** The custom domain. It is omitted or `null` when none is set. */
 		custom?: string | null;
 	}[];
+	/**
+	 * The databases shared in the workspace. Members reach them through the composite id
+	 * `<databaseId>-<workspaceId>`.
+	 */
+	databases?: {
+		id: string;
+		name: string;
+		type: DatabaseType;
+		/** The memory allocated to the database, in MB. */
+		ram: number;
+	}[];
+	/** The icon. It is omitted when none is set. */
+	icon?: WorkspaceIcon;
 	createdAt: string;
+	/**
+	 * What the owner's plan gives the members: network analytics and the activity feed.
+	 * Only `workspaces.get()` returns it.
+	 */
+	owner_features?: { network_analytics?: boolean; activity?: boolean };
 };
 
-// AI (OpenAI-compatible, non-streaming)
+// AI (OpenAI-compatible). The SDK does not stream responses.
 
 /** A message of a chat, in the OpenAI format. */
 export type ChatMessage = {
 	role: "system" | "user" | "assistant" | "tool";
-	content?: string;
+	/** The text, as a string or as text parts that are joined with a line break. */
+	content?: string | { type: "text"; text: string }[];
 	tool_call_id?: string;
 	tool_calls?: Record<string, unknown>[];
 };
@@ -844,6 +996,14 @@ export type ChatRequest = {
 	/** The older name of `max_completion_tokens`. */
 	max_tokens?: number;
 	temperature?: number;
+	/** Up to 4 sequences that end the completion. The sequence itself is not returned. */
+	stop?: string | string[];
+	/**
+	 * How much the model reasons before it answers. `none`, the default, answers at once.
+	 * The reasoning counts against `max_completion_tokens`, and its text is never
+	 * returned.
+	 */
+	reasoning_effort?: "none" | "minimal" | "low" | "medium" | "high";
 };
 
 /** The completion that `ai.chat()` returns, in the OpenAI format. */
@@ -864,6 +1024,71 @@ export type ChatCompletion = {
 	usage: {
 		prompt_tokens: number;
 		completion_tokens: number;
+		total_tokens: number;
+	};
+};
+
+/**
+ * One question of `ai.decide()`.
+ *
+ * `noul` asks yes or no and can describe each side in `criteria` as
+ * `{ true: "...", false: "..." }`. `choice` picks one option of `criteria`, an object of
+ * 2 to 32 options that maps each name to what it means. `score` picks a level of
+ * `criteria`, an array of 2 to 32 levels, lowest first.
+ */
+export type DecisionQuestion = {
+	type: "noul" | "choice" | "score";
+	/** Guidance for this question, as text or as structured JSON. */
+	instructions?: string | Record<string, unknown> | unknown[];
+	criteria?: Record<string, unknown> | unknown[];
+};
+
+/** The request of `ai.decide()`. */
+export type DecisionRequest = {
+	/** Ignored. The decision always reports the `cubic-decision` model. */
+	model?: string;
+	/** The content to evaluate, as non-empty text or as a JSON object or array. Text only. */
+	state: string | Record<string, unknown> | unknown[];
+	/**
+	 * Up to 16 questions by name. A name has at most 64 letters, digits, `_`, `-` or
+	 * `.`.
+	 */
+	questions: Record<string, DecisionQuestion>;
+};
+
+/**
+ * The answer to one question of `ai.decide()`, each with its `confidence`. A question
+ * the model declines comes back as `{ type: "refusal" }`.
+ */
+export type DecisionAnswer = {
+	type: "noul" | "choice" | "score" | "refusal";
+	/** For `noul`, the probability of yes, from 0 to 1. */
+	noul?: number;
+	/** For `choice`, the name of the chosen option. */
+	choice?: string;
+	/** For `score`, the position on the scale. */
+	score?: number;
+	confidence?: number;
+	/** For `choice` and `score`, the probability of each option or level. */
+	probabilities?: Record<string, number>;
+	/** For `score`, the name of each level. */
+	legend?: unknown;
+};
+
+/** The result of `ai.decide()`: one typed answer per question. */
+export type Decision = {
+	id: string;
+	/** Always `decision`. */
+	object: string;
+	/** When the decision was made, as a Unix timestamp in seconds. */
+	created: number;
+	/** Always `cubic-decision`. */
+	model: string;
+	/** The answers, by question name. */
+	answers: Record<string, DecisionAnswer>;
+	usage: {
+		input_tokens: number;
+		output_tokens: number;
 		total_tokens: number;
 	};
 };

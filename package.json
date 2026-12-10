@@ -1,6 +1,6 @@
 {
 	"name": "@squarecloud/api",
-	"version": "6.1.0",
+	"version": "6.2.0",
 	"description": "Official Square Cloud API SDK for Node.js, Deno, Bun and edge runtimes",
 	"type": "module",
 	"main": "lib/index.cjs",
@@ -24,7 +24,7 @@
 		"CHANGELOG.md"
 	],
 	"sideEffects": false,
-	"packageManager": "pnpm@12.6.0",
+	"packageManager": "pnpm@12.28.0",
 	"scripts": {
 		"release": "pnpm build && changeset publish",
 		"build": "tsdown -f cjs -f esm -d lib",
@@ -38,10 +38,10 @@
 		"node": ">=22.0.0"
 	},
 	"devDependencies": {
-		"@biomejs/biome": "^2.6.7",
-		"@changesets/cli": "^3.0.3",
-		"@types/node": "^26.6.6",
-		"tsdown": "^0.23.7",
+		"@biomejs/biome": "^2.6.10",
+		"@changesets/cli": "^3.1.0",
+		"@types/node": "^26.6.11",
+		"tsdown": "^0.23.9",
 		"typescript": "^7.0.2"
 	},
 	"keywords": [
