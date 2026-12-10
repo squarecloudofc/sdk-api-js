@@ -34,7 +34,7 @@ jobs:
           # npm 11 (Node 24) for trusted publishing/provenance; ci.yml tests the Node 22 floor
           node-version: 24
           cache: 'pnpm'
-          # changesets/action v2 no longer writes .npmrc from NPM_TOKEN
+          # Publishes with npm trusted publishing (OIDC): no npm token
           registry-url: 'https://registry.npmjs.org'
 
       - name: Install dependencies
@@ -45,8 +45,6 @@ jobs:
         uses: changesets/action@v2
         with:
           publish-script: pnpm run release
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
 
 permissions:
   id-token: write
