@@ -1,10 +1,10 @@
-<div align="center">
-  <img alt="Square Cloud Banner" src="https://cdn.squarecloud.app/png/github-readme.png">
-</div>
+<p align="center">
+  <a href="https://docs.squarecloud.app/en/sdks/introduction"><img alt="Square Cloud SDK for JavaScript and TypeScript" src="https://cdn.squarecloud.app/png/github/cover/sdk-js.png" width="100%"></a>
+</p>
 
-<h1 align="center">@squarecloud/api</h1>
+<h1 align="center">Square Cloud SDK for JavaScript and TypeScript</h1>
 
-<p align="center">The official JavaScript SDK for the <a href="https://squarecloud.app" target="_blank">Square Cloud</a> API.</p>
+<p align="center"><code>@squarecloud/api</code> is the official client for <a href="https://squarecloud.app/en">Square Cloud</a>, the all-in-one cloud hosting platform. Deploy, control and monitor applications and databases from Node.js, Deno, Bun and edge runtimes.</p>
 
 <div align="center">
   <a href="https://www.npmjs.com/package/@squarecloud/api"><img alt="npm Version" src="https://img.shields.io/npm/v/@squarecloud/api"></a>
@@ -18,9 +18,28 @@
 - Uploads and snapshot downloads **stream**, and realtime logs and status arrive as an **async iterator**.
 - **One error type**, `SquareCloudAPIError`, for every API, network and local failure.
 
+<table>
+<tr>
+<td width="33%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset="https://cdn.squarecloud.app/png/github/tile/cloud-dark.png"><img alt="A cloud that takes an upload" src="https://cdn.squarecloud.app/png/github/tile/cloud-light.png" width="100%"></picture><br><b>Deploy</b><br>Create an application from a zip and commit new files.</td>
+<td width="33%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset="https://cdn.squarecloud.app/png/github/tile/controls-dark.png"><img alt="Three applications with start, stop and restart buttons" src="https://cdn.squarecloud.app/png/github/tile/controls-light.png" width="100%"></picture><br><b>Control</b><br>Start, stop, restart and read the status.</td>
+<td width="33%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset="https://cdn.squarecloud.app/png/github/tile/streams-dark.png"><img alt="Lines of a live log" src="https://cdn.squarecloud.app/png/github/tile/streams-light.png" width="100%"></picture><br><b>Follow in real time</b><br>Logs and usage as they happen.</td>
+</tr>
+<tr>
+<td width="33%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset="https://cdn.squarecloud.app/png/github/tile/databases-dark.png"><img alt="A database cylinder" src="https://cdn.squarecloud.app/png/github/tile/databases-light.png" width="100%"></picture><br><b>Databases</b><br>PostgreSQL, MySQL, MongoDB and Redis.</td>
+<td width="33%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset="https://cdn.squarecloud.app/png/github/tile/snapshots-dark.png"><img alt="Snapshots on a timeline" src="https://cdn.squarecloud.app/png/github/tile/snapshots-light.png" width="100%"></picture><br><b>Snapshots</b><br>Create, download and restore.</td>
+<td width="33%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset="https://cdn.squarecloud.app/png/github/tile/domains-dark.png"><img alt="An address bar with a padlock" src="https://cdn.squarecloud.app/png/github/tile/domains-light.png" width="100%"></picture><br><b>Domains and network</b><br>Custom domains, analytics and cache.</td>
+</tr>
+</table>
+
 [Documentation](https://docs.squarecloud.app/en/sdks/js/client) · [Releases](https://github.com/squarecloudofc/sdk-api-js/releases) · [Migration guide](MIGRATION.md)
 
+Other official SDKs: [Python](https://github.com/squarecloudofc/sdk-api-py) · [Go](https://github.com/squarecloudofc/sdk-api-go) · [Blob Storage for JavaScript](https://github.com/squarecloudofc/sdk-blob-js). No code to write? Use the [CLI](https://github.com/squarecloudofc/cli), the [GitHub Action](https://github.com/squarecloudofc/github-action) or the [VS Code extension](https://github.com/squarecloudofc/vscode-extension).
+
+**On this page:** [Installation](#installation) · [API key](#api-key) · [Quick start](#quick-start) · [Configuration](#configuration) · [API](#api) · [Usage](#usage) · [Errors](#errors) · [Retries, timeouts and rate limits](#retries-timeouts-and-rate-limits) · [Development](#development)
+
 ## Installation
+
+<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="https://cdn.squarecloud.app/png/github/band/install-dark.png"><img alt="One command installs the SDK" src="https://cdn.squarecloud.app/png/github/band/install-light.png" width="100%"></picture></p>
 
 ```bash
 npm install @squarecloud/api
@@ -34,9 +53,13 @@ Requires Node.js 22 or newer.
 
 ## API key
 
+<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="https://cdn.squarecloud.app/png/github/band/key-dark.png"><img alt="An API key, its scopes and what it can reach" src="https://cdn.squarecloud.app/png/github/band/key-light.png" width="100%"></picture></p>
+
 Create one at [squarecloud.app/account/security](https://squarecloud.app/account/security). You can limit a key to scopes, such as `apps:read` or `apps:deploy`, and to specific applications or databases. A call outside those limits throws a `SquareCloudAPIError` with 403 `MISSING_SCOPE` or `RESOURCE_NOT_ALLOWED`, and list methods return only the resources the key can see.
 
 ## Quick start
+
+<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="https://cdn.squarecloud.app/png/github/band/quick-dark.png"><img alt="Your code calls the API and the application is online" src="https://cdn.squarecloud.app/png/github/band/quick-light.png" width="100%"></picture></p>
 
 ```ts
 import { SquareCloudAPI } from "@squarecloud/api";
@@ -78,6 +101,8 @@ new SquareCloudAPI(apiKey, {
 
 ## API
 
+<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="https://cdn.squarecloud.app/png/github/band/api-dark.png"><img alt="Typed calls to every part of the platform" src="https://cdn.squarecloud.app/png/github/band/api-light.png" width="100%"></picture></p>
+
 Every application id can also be a composite id, `<appId>-<workspaceId>`, which acts on an application that someone shared with you through a workspace. Database ids work the same way, as `<databaseId>-<workspaceId>`. What a member can do depends on their role: a Viewer or Manager gets a shared database without its `port`, and only the owner can update or delete it.
 
 | Group | Methods |
@@ -117,6 +142,8 @@ Field names are the API's own, such as `created_at`, `content_type` and `include
 
 ### Uploads
 
+<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="https://cdn.squarecloud.app/png/github/band/uploads-dark.png"><img alt="A zip goes up and the application is online" src="https://cdn.squarecloud.app/png/github/band/uploads-light.png" width="100%"></picture></p>
+
 `apps.create()` and `apps.commit()` take a file path (Node.js, Deno and Bun), a `Blob` or `File`, or a `Uint8Array`. A path is streamed from disk and never read into memory. A commit unpacks a `.zip` at `path`, which is the application root by default, and writes any other file to `path/<filename>`. The file name is `filename` when you pass one, then the file's own name, then `app.zip` for `create()` and `commit.zip` for `commit()`. A zip over 100 MB throws `FILE_TOO_LARGE` before anything is sent. Uploads have no timeout, so pass a `signal` to cancel one.
 
 ```ts
@@ -126,6 +153,8 @@ await api.apps.commit(id, new Blob([code]), { path: "/src", filename: "index.js"
 ```
 
 ### Files
+
+<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="https://cdn.squarecloud.app/png/github/band/files-dark.png"><img alt="Read, change and save the files of an application" src="https://cdn.squarecloud.app/png/github/band/files-light.png" width="100%"></picture></p>
 
 ```ts
 await api.apps.files.write(appId, "/config.json", '{"debug": false}'); // a string or bytes
@@ -137,11 +166,16 @@ A string is written as text and bytes are written as they are, so binary files r
 
 ### Snapshots
 
+<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="https://cdn.squarecloud.app/png/github/band/update-dark.png"><img alt="A snapshot, the new version and the application online again" src="https://cdn.squarecloud.app/png/github/band/update-light.png" width="100%"></picture></p>
+
 `create()` returns `{ pending: true }` while the API is still generating a large snapshot. The snapshot then appears in `list()` on its own, usually within 2 minutes. Poll `list()` instead of calling `create()` again, because you can create one snapshot every 3 minutes and each one counts against your plan's daily snapshot quota.
 
 `restore()` resolves to `{ pending: false }` when the restore has finished. A restore that takes longer than about 90 seconds resolves to `{ pending: true }` and keeps running. Follow it with `restoreState()`, and do not call `restore()` again. `restoreState()` reports `queued` or `running`, with the current `step`, while the restore runs. It then reports `success` or `error`, with a `code`, for 1 hour after the restore ends, and `none` when there was no recent restore. You can call it up to 30 times a minute.
 
 ```ts
+import fs from "node:fs";
+import { Writable } from "node:stream";
+
 const result = await api.apps.snapshots.create(appId);
 if (!result.pending && result.url) {
   const zip = await api.downloadSnapshot(result.url); // a ReadableStream, never buffered
@@ -172,6 +206,8 @@ While a restore runs, delete, start, stop, restart, `commit()` and snapshot crea
 
 ### Realtime
 
+<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="https://cdn.squarecloud.app/png/github/band/realtime-dark.png"><img alt="Live logs and usage from the application" src="https://cdn.squarecloud.app/png/github/band/realtime-light.png" width="100%"></picture></p>
+
 ```ts
 const controller = new AbortController();
 for await (const event of api.apps.realtime(appId, { signal: controller.signal })) {
@@ -184,6 +220,8 @@ for await (const event of api.apps.realtime(appId, { signal: controller.signal }
 Every event has `event`, `id` and `data`, the raw text the API sent. The SDK checks the response before streaming, so 429 `REALTIME_MAX_CONNECTIONS` throws before the first event. When the connection drops, or the API asks the client to reconnect with `REALTIME_RECONNECT`, the stream reopens on its own, up to 3 times in a row. A `logs` or `status` event resets that count. Reopens are at least 5.5 seconds apart, because the API accepts one open every 5 seconds. After 3 reopens in a row, the loop throws `NETWORK_ERROR`. Opening the stream has the normal timeout, and reading it has none. The loop ends when the server closes the stream after 10 minutes, when the API sends `REALTIME_DISCONNECTED`, or when you `break` or abort. You can have at most 5 streams open per account, and an application at most 30.
 
 ### GitHub deploys
+
+<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="https://cdn.squarecloud.app/png/github/band/github-dark.png"><img alt="A push on GitHub puts the new version online" src="https://cdn.squarecloud.app/png/github/band/github-light.png" width="100%"></picture></p>
 
 ```ts
 // A GitHub webhook. It returns the webhook URL, or "" after removing it with "@".
@@ -200,6 +238,8 @@ await api.apps.deploys.unlinkGithubApp(appId);
 Linking needs an API key with the `apps:deploy` scope and a connected GitHub account, or it throws 403 `GITHUB_NOT_CONNECTED`. The repository must be in a GitHub App installation of that GitHub account, or it throws 403 `REPOSITORY_NOT_AVAILABLE`, and the account needs write access to it, or it throws 403 `REPOSITORY_PERMISSION_REQUIRED`. A 502 `FAILED_TO_FETCH` means GitHub did not confirm the branch, and it is safe to try again. A repository and branch that another application already links, in any account, throw 409 `REPOSITORY_BRANCH_ALREADY_CONFIGURED`. The other application's id appears in `message` only when that application is yours. To link a different repository, unlink first, because linking an application that is already linked throws 400 `GIT_ALREADY_CONFIGURED`. Unlinking without a link throws 400 `GIT_NOT_CONFIGURED`. Link and unlink share a limit of 3 calls a minute. In a workspace, `deploys.list()` needs the Manager role or above.
 
 ## Errors
+
+<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="https://cdn.squarecloud.app/png/github/band/errors-dark.png"><img alt="One error type, with its code and message" src="https://cdn.squarecloud.app/png/github/band/errors-light.png" width="100%"></picture></p>
 
 Every API, network and timeout failure throws a `SquareCloudAPIError` with `status`, `code`, `message`, `method`, `path` and `cause`. `path` is the URL path of the call, including the API's base path, and never includes the query string, so a signed link never leaks into logs. Two failures are not wrapped. Cancelling with a `signal` rejects with the signal's reason, and an upload path that cannot be opened throws the file-system error.
 
@@ -226,6 +266,8 @@ try {
 - The `ErrorCode` type lists the API's error codes, for autocompletion.
 
 ## Retries, timeouts and rate limits
+
+<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="https://cdn.squarecloud.app/png/github/band/retries-dark.png"><img alt="A call that waits, tries again and works" src="https://cdn.squarecloud.app/png/github/band/retries-light.png" width="100%"></picture></p>
 
 - **Timeouts.** `timeoutMs`, 30 seconds by default, applies to each attempt. Calls that can take more than a minute have a timeout of at least 120 seconds, and a larger `timeoutMs` wins. These are `start()`, `stop()` and `restart()` of applications and databases, `databases.create()`, `databases.resetCredentials()` (a new certificate restarts the database), snapshot `create()` and `restore()`, `ai.chat()` and `ai.decide()`. A `timeoutMs` of `0` or less, `Infinity`, or `2^31` or more disables every timeout, including that minimum. Uploads, `files.write()` over 1 MiB and `downloadSnapshot()` have no timeout, so pass a `signal` to cancel them. `realtime()` is timed only until the stream opens. `ai.chat()` throws 503 `server_overloaded` when the completion takes longer than 90 seconds, and you can retry it yourself.
 - **Retries.** The SDK retries only failures that are safe to repeat. These are network errors on GET calls, including a response cut off mid-read, a realtime open and a `downloadSnapshot()` before its response, and 503 `ANALYTICS_BUSY` and, on GET calls only, `DATABASE_UNAVAILABLE`. It retries up to `maxRetries` times, 2 by default. The wait starts at 500 ms and doubles each time, up to 8 seconds, with random jitter. It never retries timeouts, a 429, the AI's 503 `server_overloaded`, 503 `SNAPSHOTS_UNAVAILABLE` or `CLUSTER_MAINTENANCE_TRY_LATER`, or the 409 of a busy resource. A 503 `DATABASE_UNAVAILABLE` can arrive after a change was already applied, so the SDK retries it only on GET calls. Retry your own idempotent changes yourself.
@@ -264,3 +306,7 @@ Contributors:
 
 - João Otávio Stivi ([@JoaoOtavioS](https://github.com/JoaoOtavioS))
 - João Gabriel Tonaco ([@joaotonaco](https://github.com/joaotonaco))
+
+<p align="center">
+  <a href="https://squarecloud.app/en/signup"><img alt="Square Cloud: all-in-one cloud hosting. Applications, databases, storage, network and AI in one place" src="https://cdn.squarecloud.app/png/github/cover/footer-en.png" width="100%"></a>
+</p>
