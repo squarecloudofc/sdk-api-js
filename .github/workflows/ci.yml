@@ -2,6 +2,7 @@ name: CI
 
 on:
   pull_request:
+    paths-ignore: [README.md, MIGRATION.md, LICENSE]
   # No push trigger: release.yml runs these checks on every push to main
   workflow_call:
 
@@ -20,8 +21,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Every LTS line from the supported floor up
-        node-version: [22, 24, 26]
+        # The supported floor and the latest LTS; what does not depend on Node runs on the latest only
+        node-version: [22, 26]
     steps:
       - name: Checkout Repo
         uses: actions/checkout@v7
@@ -41,9 +42,11 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: Lint
+        if: matrix.node-version == 26
         run: pnpm biome ci .
 
       - name: Typecheck (src, tests, examples, spec conformance)
+        if: matrix.node-version == 26
         run: pnpm typecheck
 
       # Offline only: the transport is mocked, nothing reaches the API (the live suite never runs in CI)
@@ -51,4 +54,5 @@ jobs:
         run: pnpm test
 
       - name: Build
+        if: matrix.node-version == 26
         run: pnpm build

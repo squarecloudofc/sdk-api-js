@@ -66,6 +66,8 @@ console.log(
 	await api.apps.network.logs(appId, start, end),
 );
 console.log(analytics?.visits.length ?? "no traffic in this window");
+// The first time your account uses a domain, this throws 403 DOMAIN_NOT_VERIFIED with
+// the TXT record to create in `message`. Make the same call again once it exists.
 await api.apps.network.setDomain(appId, "example.com");
 // Ready once every record is active, except the `fallback` and `optional` ones
 const records = await api.apps.network.dns(appId);

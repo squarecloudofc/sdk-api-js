@@ -61,8 +61,15 @@ export type ErrorCode =
 	 */
 	| "DATABASE_UNAVAILABLE"
 	| "DELETE_FAILED"
+	/** 409 when something already exists at the new path of `files.move()`. Nothing is replaced. */
+	| "DESTINATION_EXISTS"
 	| "DNS_FAILED"
 	| "DOMAIN_ALREADY_EXISTS"
+	/**
+	 * 403 the first time your account uses a domain. The message has the TXT record to
+	 * create. Make the same call again once it exists.
+	 */
+	| "DOMAIN_NOT_VERIFIED"
 	| "EMPTY_RESPONSE"
 	/**
 	 * 409 from `envs.set()`, `envs.replace()` and `envs.delete()` when another request
@@ -203,6 +210,8 @@ export type ErrorCode =
 	 * 30 seconds. The SDK does not retry it.
 	 */
 	| "SNAPSHOTS_UNAVAILABLE"
+	/** 404 when the application's files add up to more than 10 GB, the most a snapshot holds. */
+	| "SNAPSHOT_TOO_LARGE"
 	| "STATIC_APP_ENV_NOT_SUPPORTED"
 	/**
 	 * 400 from `files.write()` when it writes a website's configuration file without a
@@ -210,6 +219,11 @@ export type ErrorCode =
 	 */
 	| "SUBDOMAIN_REQUIRED"
 	| "TOO_MANY_ENV_VARS"
+	/**
+	 * 403 when the workspace requires two-factor authentication and your account does not
+	 * have it. Turn it on in the dashboard.
+	 */
+	| "TWO_FACTOR_REQUIRED"
 	| "UNABLE_TO_FETCH_ANALYTICS"
 	| "UNABLE_TO_FETCH_ERRORS"
 	| "UNABLE_TO_FETCH_PERFORMANCE"
@@ -243,7 +257,6 @@ export type ErrorCode =
 	| "EXPLORER_TIMEOUT"
 	| "EXPLORER_UNSUPPORTED"
 	| "REAUTH_REQUIRED"
-	| "RETROSPECTIVE_NOT_FOUND"
 	// Deprecated codes. The API no longer sends them, and they stay so that existing
 	// code keeps compiling.
 	/** @deprecated The API now sends `RATE_LIMITED` instead. */
@@ -252,6 +265,8 @@ export type ErrorCode =
 	| "RATE_LIMIT_EXCEEDED"
 	/** @deprecated The API no longer sends it, because every application now has metrics. */
 	| "METRICS_NOT_SUPPORTED"
+	/** @deprecated The API no longer sends it. */
+	| "RETROSPECTIVE_NOT_FOUND"
 	/** @deprecated The API no longer sends it, so the SDK no longer retries it. */
 	| "UPLOAD_BUSY"
 	/** @deprecated The API no longer sends it. */

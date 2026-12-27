@@ -4,7 +4,7 @@
 
 <h1 align="center">Square Cloud SDK for JavaScript and TypeScript</h1>
 
-<p align="center"><code>@squarecloud/api</code> is the official client for <a href="https://squarecloud.app/en">Square Cloud</a>, the all-in-one cloud hosting platform. Deploy, control and monitor applications and databases from Node.js, Deno, Bun and edge runtimes.</p>
+<p align="center"><code>@squarecloud/api</code> is the official client for <a href="https://squarecloud.app/en">Square Cloud</a>, the all-in-one cloud hosting platform. Deploy, control and monitor Discord bots, websites, APIs and databases from Node.js, Deno, Bun and edge runtimes.</p>
 
 <div align="center">
   <a href="https://www.npmjs.com/package/@squarecloud/api"><img alt="npm Version" src="https://img.shields.io/npm/v/@squarecloud/api"></a>
@@ -13,7 +13,7 @@
 </div>
 
 - **Zero runtime dependencies**, about 18 KB (5.6 KB gzipped), as ESM and CommonJS.
-- Runs on **Node.js 22+, Deno, Bun and edge runtimes**. It also runs in a browser, but that would expose your API key.
+- Runs on **Node.js 22+, Deno, Bun and edge runtimes**. Do not call it from a web page: your API key would be exposed, and the API refuses requests from other sites.
 - Covers all **74 operations** of the Square Cloud API, checked against the pinned OpenAPI spec on every CI run.
 - Uploads and snapshot downloads **stream**, and realtime logs and status arrive as an **async iterator**.
 - **One error type**, `SquareCloudAPIError`, for every API, network and local failure.
@@ -130,6 +130,7 @@ Field names are the API's own, such as `created_at`, `content_type` and `include
 - An id that is empty, `.` or `..` throws `INVALID_ID` before anything is sent.
 - `network.analytics()`, `errors()` and `performance()` return `null` for a window with no traffic.
 - `network.outbound()` lists the hosts any application, website or not, connected to in the last 15 minutes. It throws 409 `OUTBOUND_UNAVAILABLE` when connection capture is off for the application.
+- The first time your account uses a domain, `network.setDomain()` throws 403 `DOMAIN_NOT_VERIFIED`. Create the TXT record given in `message`, then make the same call again. Wildcard domains are not accepted.
 - `network.dns()` reports a domain as ready when every record without `fallback` or `optional` is `active`. Behind your own proxy, the traffic record is `proxied` and the SSL records are `optional`. A TXT record that is not active yet shows what public DNS holds in `observed`.
 - `workspaces.members.update()` takes a role, or an object with any of `group`, `expiresAt` and `alerts`. `expiresAt` takes a date such as `"2026-12-31"`, a date and time with its time zone, or a `Date`, and `null` removes the deadline. `workspaces.apps.add()` and `workspaces.databases.add()` take one id or a list of up to 20, shared all or nothing. An API key that adds a member or changes a role must hold the scopes of that role, or the call throws 403 `SCOPE_NOT_GRANTABLE`.
 - A new `ram` in `databases.update()` restarts PostgreSQL, MySQL and Redis, and the most is 32768 MB.
@@ -162,7 +163,7 @@ const bytes: Uint8Array = await api.apps.files.read(appId, "/config.json");
 await api.apps.files.move(appId, "/config.json", "/config.old.json");
 ```
 
-A string is written as text and bytes are written as they are, so binary files round-trip intact. Empty content, `""` or empty bytes, creates an empty file. `read()` returns the file's bytes. Content over 10 MB throws `FILE_TOO_LARGE` before anything is sent, and reading a file over 10 MB throws 413 `FILE_TOO_LARGE`. Content over 1 MiB is sent without a timeout, like an upload, so pass `{ signal }` if you need to cancel it. Listing a missing directory throws 404 `FILE_NOT_FOUND`, a path you have no access to throws 403 `BLOCKED_PATH`, and paths are at most 256 characters long. A workspace Maintainer or a lower role does not see the application's restricted files, such as every kind of `.env` file and the configuration file. Reading too many files at once throws 429 `RATE_LIMITED`, which clears as soon as your other reads finish, so read a few files at a time. Writing a website's configuration file without a `SUBDOMAIN` throws 400 `SUBDOMAIN_REQUIRED`.
+A string is written as text and bytes are written as they are, so binary files round-trip intact. Empty content, `""` or empty bytes, creates an empty file. `read()` returns the file's bytes. Content over 10 MB throws `FILE_TOO_LARGE` before anything is sent, and reading a file over 10 MB throws 413 `FILE_TOO_LARGE`. Content over 1 MiB is sent without a timeout, like an upload, so pass `{ signal }` if you need to cancel it. Listing a missing directory throws 404 `FILE_NOT_FOUND`, a path you have no access to throws 403 `BLOCKED_PATH`, and paths are at most 256 characters long. `move()` never replaces anything: when the new path already exists, it throws 409 `DESTINATION_EXISTS`. A workspace Maintainer or a lower role does not see the application's restricted files, such as every kind of `.env` file and the configuration file. Reading too many files at once throws 429 `RATE_LIMITED`, which clears as soon as your other reads finish, so read a few files at a time. Writing a website's configuration file without a `SUBDOMAIN` throws 400 `SUBDOMAIN_REQUIRED`.
 
 ### Snapshots
 
@@ -224,7 +225,7 @@ Every event has `event`, `id` and `data`, the raw text the API sent. The SDK che
 <p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="https://cdn.squarecloud.app/png/github/band/github-dark.png"><img alt="A push on GitHub puts the new version online" src="https://cdn.squarecloud.app/png/github/band/github-light.png" width="100%"></picture></p>
 
 ```ts
-// A GitHub webhook. It returns the webhook URL, or "" after removing it with "@".
+// A GitHub webhook, for pushes and published releases. It returns its URL, or "" after removing it with "@".
 const url = await api.apps.deploys.setWebhook(appId, "ghp_xxx");
 
 // Or the Square Cloud GitHub App
@@ -269,9 +270,9 @@ try {
 
 <p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="https://cdn.squarecloud.app/png/github/band/retries-dark.png"><img alt="A call that waits, tries again and works" src="https://cdn.squarecloud.app/png/github/band/retries-light.png" width="100%"></picture></p>
 
-- **Timeouts.** `timeoutMs`, 30 seconds by default, applies to each attempt. Calls that can take more than a minute have a timeout of at least 120 seconds, and a larger `timeoutMs` wins. These are `start()`, `stop()` and `restart()` of applications and databases, `databases.create()`, `databases.resetCredentials()` (a new certificate restarts the database), snapshot `create()` and `restore()`, `ai.chat()` and `ai.decide()`. A `timeoutMs` of `0` or less, `Infinity`, or `2^31` or more disables every timeout, including that minimum. Uploads, `files.write()` over 1 MiB and `downloadSnapshot()` have no timeout, so pass a `signal` to cancel them. `realtime()` is timed only until the stream opens. `ai.chat()` throws 503 `server_overloaded` when the completion takes longer than 90 seconds, and you can retry it yourself.
-- **Retries.** The SDK retries only failures that are safe to repeat. These are network errors on GET calls, including a response cut off mid-read, a realtime open and a `downloadSnapshot()` before its response, and 503 `ANALYTICS_BUSY` and, on GET calls only, `DATABASE_UNAVAILABLE`. It retries up to `maxRetries` times, 2 by default. The wait starts at 500 ms and doubles each time, up to 8 seconds, with random jitter. It never retries timeouts, a 429, the AI's 503 `server_overloaded`, 503 `SNAPSHOTS_UNAVAILABLE` or `CLUSTER_MAINTENANCE_TRY_LATER`, or the 409 of a busy resource. A 503 `DATABASE_UNAVAILABLE` can arrive after a change was already applied, so the SDK retries it only on GET calls. Retry your own idempotent changes yourself.
-- **Rate limits.** Every account has a global limit of requests per minute, set by its plan ([values](https://docs.squarecloud.app/en/api-reference/limitations-and-restrictions)). Going over it, or over a method's own limit, throws 429 `RATE_LIMITED` or `KEEP_CALM`. `RATE_LIMITED` can block the account, API key or IP for about 30 minutes. It replaces the older `RATE_LIMIT` and `RATE_LIMIT_EXCEEDED` codes. The API sends no `Retry-After` header, which is why the SDK never retries a 429.
+- **Timeouts.** `timeoutMs`, 30 seconds by default, applies to each attempt. Calls that can take more than a minute have a timeout of at least 120 seconds, and a larger `timeoutMs` wins. These are `start()`, `stop()` and `restart()` of applications and databases, `databases.create()`, `databases.resetCredentials()` (a new certificate restarts the database), snapshot `create()` and `restore()`, `ai.chat()` and `ai.decide()`. Uploads, `files.write()` over 1 MiB and `downloadSnapshot()` have no timeout, so pass a `signal` to cancel them. `realtime()` is timed only until the stream opens. `ai.chat()` throws 503 `server_overloaded` when the completion takes longer than 90 seconds, and you can retry it yourself.
+- **Retries.** The SDK retries only failures that are safe to repeat. These are network errors on GET calls, including a response cut off mid-read, a realtime open and a `downloadSnapshot()` before its response, and 503 `ANALYTICS_BUSY` and, on GET calls only, `DATABASE_UNAVAILABLE`. It retries up to `maxRetries` times, 2 by default. The wait starts at 500 ms and doubles each time, up to 8 seconds, with random jitter. It never retries timeouts, a 429, the AI's 503 `server_overloaded`, 503 `SNAPSHOTS_UNAVAILABLE` or `CLUSTER_MAINTENANCE_TRY_LATER`, or the 409 of a busy resource. A 503 `DATABASE_UNAVAILABLE` can arrive after a change was already applied, so retry your own idempotent changes yourself.
+- **Rate limits.** Every account has a global limit of requests per minute, set by its plan ([values](https://docs.squarecloud.app/en/api-reference/limitations-and-restrictions)). Going over it, or over a method's own limit, throws 429 `RATE_LIMITED` or `KEEP_CALM`. `RATE_LIMITED` can block the account, API key or IP for about 30 minutes. The API sends no `Retry-After` header, except on AI calls.
 
 ## Development
 

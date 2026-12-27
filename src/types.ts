@@ -820,7 +820,10 @@ export type DatabaseCreate = {
 	 */
 	memory: number;
 	type: DatabaseType;
-	/** A full engine version, or a prefix such as `"8"`. */
+	/**
+	 * A full engine version, or a prefix such as `"8"`. Any other version creates the
+	 * latest one.
+	 */
 	version: string;
 };
 
@@ -892,6 +895,8 @@ export type WorkspaceUpdated = {
 	name: string;
 	/** The icon. It is omitted or `null` when none is set. */
 	icon?: WorkspaceIcon | null;
+	/** Whether members need two-factor authentication to use the workspace. */
+	require_2fa?: boolean;
 };
 
 /** The changes `workspaces.members.update()` applies. Pass at least one field. */
@@ -931,6 +936,11 @@ export type Workspace = {
 		alerts?: boolean;
 		/** The member's last activity, or `null` when unknown. Only the owner and admins see it. */
 		last_active_at?: string | null;
+		/**
+		 * Whether the member has two-factor authentication on. Only the owner sees it, in
+		 * `workspaces.get()`.
+		 */
+		two_factor?: boolean;
 	}[];
 	applications: {
 		id: string;
@@ -965,6 +975,17 @@ export type Workspace = {
 	 * Only `workspaces.get()` returns it.
 	 */
 	owner_features?: { network_analytics?: boolean; activity?: boolean };
+	/**
+	 * Whether members need two-factor authentication on their account to use the
+	 * workspace. It is omitted when not required. The owner changes it in the dashboard.
+	 */
+	require_2fa?: boolean;
+	/**
+	 * Present when you cannot use the workspace yet: it requires two-factor
+	 * authentication, and your account does not have it. `applications` and `databases`
+	 * are then empty. Only `workspaces.list()` returns it.
+	 */
+	locked?: "two_factor";
 };
 
 // AI (OpenAI-compatible). The SDK does not stream responses.
@@ -972,14 +993,24 @@ export type Workspace = {
 /** A message of a chat, in the OpenAI format. */
 export type ChatMessage = {
 	role: "system" | "user" | "assistant" | "tool";
-	/** The text, as a string or as text parts that are joined with a line break. */
-	content?: string | { type: "text"; text: string }[];
+	/**
+	 * The text, as a string or as parts. Text parts are joined with a line break. A user
+	 * message also takes images, each as a public `https` link or as a `data:image/...`
+	 * URL of up to 2 MB. A request takes at most 3 images, counting every message in it.
+	 */
+	content?:
+		| string
+		| (
+				| { type: "text"; text: string }
+				| { type: "image_url"; image_url: { url: string } }
+		  )[];
 	tool_call_id?: string;
 	tool_calls?: Record<string, unknown>[];
 };
 
 /** The request of `ai.chat()`, in the OpenAI format. */
 export type ChatRequest = {
+	/** Ignored. The completion always reports the `cubic` model. */
 	model?: string;
 	messages: ChatMessage[];
 	tools?: Record<string, unknown>[];

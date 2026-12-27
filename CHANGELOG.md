@@ -1,5 +1,29 @@
 # @squarecloud/api
 
+## 6.3.0
+
+### Minor Changes
+
+- Follows the current Square Cloud API: images in AI chat, two-factor authentication in workspaces and domains that a TXT record proves are yours. Every change is additive at runtime. Only `ChatMessage.content` widens, so TypeScript code that reads it may need a check.
+  
+  **Added**
+  
+  - `ai.chat()` takes images. A user message can carry `{ type: "image_url", image_url: { url } }` parts, up to 3 images per request.
+  - New fields `Workspace.require_2fa`, `WorkspaceUpdated.require_2fa`, `locked` on a workspace whose owner requires two-factor authentication that you have not turned on, and `two_factor` on its members, which only the owner sees.
+  - `ErrorCode` gains `DESTINATION_EXISTS`, `DOMAIN_NOT_VERIFIED`, `SNAPSHOT_TOO_LARGE` and `TWO_FACTOR_REQUIRED`.
+  
+  **Changed**
+  
+  - The docs cover the API's newer behavior: a move never replaces what is already there, the first use of a custom domain asks for a TXT record, a wildcard domain is refused, logs take up to 60 reads a minute, and a GitHub webhook also deploys published releases.
+  
+  **Fixed**
+  
+  - The README said that the SDK runs in a browser. The API refuses calls from other websites, so call it from your server.
+  
+  **Performance**
+  
+  - `files.write()` of bytes blocks the event loop for about a quarter of the time on a 10 MB file.
+
 ## 6.2.0
 
 ### Minor Changes

@@ -1,4 +1,4 @@
-// Live suite (SDK-STANDARD 10.1): all 69 operations against the real API.
+// Live suite: all 74 operations against the real API.
 //
 //   SQUARECLOUD_API_KEY=... pnpm test:live
 //
@@ -425,7 +425,7 @@ test("live: all 74 operations", {
 
 			// Realtime across a restart. The cluster relays `system
 			// REALTIME_DISCONNECTED` when the container goes down, which ends the
-			// stream (SDK-STANDARD 6), so a stream that ended is reopened once the
+			// stream, so a stream that ended is reopened once the
 			// restart returned: a logs/status event must follow the restart.
 			const seen: string[] = [];
 			let restarted = false;
@@ -646,7 +646,7 @@ test("live: all 74 operations", {
 				() => api.apps.network.purgeCache(appId),
 				"PURGE_CACHE_FAILED",
 			);
-			// Never a well-formed domain: on a paid plan it is registered at Cloudflare.
+			// Never a well-formed domain: on a paid plan it is registered at the edge.
 			// A malformed one is rejected first (INVALID_DOMAIN) on every plan, and
 			// "@" on an app without a custom domain only clears the field.
 			await rejects4xx(

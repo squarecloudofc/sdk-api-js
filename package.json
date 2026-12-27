@@ -1,7 +1,7 @@
 {
 	"name": "@squarecloud/api",
-	"version": "6.2.0",
-	"description": "Official Square Cloud API SDK for Node.js, Deno, Bun and edge runtimes",
+	"version": "6.3.0",
+	"description": "Official Square Cloud API client for JavaScript and TypeScript: deploy and control bots, websites and databases from Node.js, Deno and Bun.",
 	"type": "module",
 	"main": "lib/index.cjs",
 	"types": "lib/index.d.cts",
@@ -24,7 +24,7 @@
 		"CHANGELOG.md"
 	],
 	"sideEffects": false,
-	"packageManager": "pnpm@12.28.0",
+	"packageManager": "pnpm@12.31.0",
 	"scripts": {
 		"release": "pnpm build && changeset publish",
 		"build": "tsdown -f cjs -f esm -d lib",
@@ -38,21 +38,27 @@
 		"node": ">=22.0.0"
 	},
 	"devDependencies": {
-		"@biomejs/biome": "^2.6.10",
-		"@changesets/cli": "^3.1.0",
-		"@types/node": "^26.6.11",
-		"tsdown": "^0.23.9",
-		"typescript": "^7.0.2"
+		"@biomejs/biome": "^2.6.12",
+		"@changesets/cli": "^3.2.0",
+		"@types/node": "^26.6.12",
+		"tsdown": "^0.23.13",
+		"typescript": "^7.1.2"
 	},
 	"keywords": [
 		"squarecloud",
-		"square",
-		"cloud",
+		"square cloud",
 		"sdk",
 		"api",
+		"api client",
 		"hosting",
+		"cloud hosting",
 		"deploy",
-		"typescript"
+		"discord bot",
+		"javascript",
+		"typescript",
+		"nodejs",
+		"deno",
+		"bun"
 	],
 	"author": {
 		"name": "Square Cloud",

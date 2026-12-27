@@ -120,7 +120,7 @@ const e = encodeURIComponent;
 const BAD_SEGMENT = /(?:^|\/)(?:\.\.?)?(?:\/|$)/;
 
 /**
- * Backoff without Retry-After (the API sends none): 500ms·2^n, jitter, capped at 8s.
+ * Backoff without Retry-After (no call retried here gets one): 500ms·2^n, jitter, capped at 8s.
  * Never shorter than `min` ms; ends early on abort.
  */
 const sleep = (attempt: number, signal?: AbortSignal, min = 0) =>
@@ -521,8 +521,10 @@ export class SquareCloudAPI {
 			 * @throws {SquareCloudAPIError} 429 `DAILY_SNAPSHOTS_LIMIT_REACHED` when you have
 			 * used your plan's daily snapshots, 409 `RESTORE_IN_PROGRESS` while a snapshot
 			 * is being restored (try again when it ends), 409 `UPGRADE_IN_PROGRESS` while a
-			 * database's engine is being upgraded, and 503 `CLUSTER_MAINTENANCE_TRY_LATER`
-			 * during maintenance (try again in a few minutes).
+			 * database's engine is being upgraded, 404 `SNAPSHOT_TOO_LARGE` when the
+			 * application's files add up to more than 10 GB, and 503
+			 * `CLUSTER_MAINTENANCE_TRY_LATER` during maintenance (try again in a few
+			 * minutes).
 			 *
 			 * @remarks You can create one snapshot every 3 minutes, and each one counts
 			 * against your plan's daily snapshot quota. The call can take a while, so its
@@ -812,8 +814,10 @@ export class SquareCloudAPI {
 		 * @returns The new application's id, name, language and resources.
 		 * @throws {SquareCloudAPIError} `FILE_TOO_LARGE` with status 0 when the zip is
 		 * larger than 100 MB, before anything is sent. 400 `INSUFFICIENT_MEMORY` when
-		 * your plan does not have enough free memory for the application. 400
-		 * `UPLOAD_ABORTED` when the upload was cut off (send it again), and 503
+		 * your plan does not have enough free memory for the application, or when its
+		 * `MEMORY` is under 256 MB, or 512 MB for a website. 400 `INVALID_SUBDOMAIN`
+		 * when its `SUBDOMAIN` is malformed, reserved or taken. 400 `UPLOAD_ABORTED`
+		 * when the upload was cut off (send it again), and 503
 		 * `CLUSTER_MAINTENANCE_TRY_LATER` during maintenance (try again in a few
 		 * minutes).
 		 *
@@ -927,7 +931,8 @@ export class SquareCloudAPI {
 		 * or `""` when there is none.
 		 *
 		 * @remarks This is a short snapshot of recent output, not a stream. Use
-		 * `realtime()` to follow the logs live.
+		 * `realtime()` to follow the logs live. You can read the logs of an application
+		 * once every 5 seconds, and up to 60 times a minute across all your applications.
 		 */
 		logs: async (appId: string) =>
 			(
@@ -1053,7 +1058,8 @@ export class SquareCloudAPI {
 		 */
 		deploys: {
 			/**
-			 * Sets up deploys on push through a GitHub webhook, or removes the webhook.
+			 * Sets up deploys on push, and on published releases, through a GitHub webhook,
+			 * or removes the webhook.
 			 *
 			 * @param appId - The application id (see {@link SquareCloudAPI.apps} for
 			 * workspace applications).
@@ -1328,8 +1334,9 @@ export class SquareCloudAPI {
 			 * workspace applications).
 			 * @param path - The current path of the file.
 			 * @param to - The new path.
-			 * @throws {SquareCloudAPIError} 403 `PERMISSION_DENIED` when a workspace
-			 * Maintainer moves a directory that holds a restricted file.
+			 * @throws {SquareCloudAPIError} 409 `DESTINATION_EXISTS` when something already
+			 * exists at `to`, because nothing is replaced. 403 `PERMISSION_DENIED` when a
+			 * workspace Maintainer moves a directory that holds a restricted file.
 			 */
 			move: (appId: string, path: string, to: string) =>
 				this.request<void>("PATCH", `apps/${e(appId)}/files`, {
@@ -1477,15 +1484,18 @@ export class SquareCloudAPI {
 			 * @param domain - A fully qualified domain name, such as `"example.com"`, or
 			 * `"@"` to remove the custom domain.
 			 * @throws {SquareCloudAPIError} 403 `UPGRADE_REQUIRED` on plans other than
-			 * Standard, Pro and Enterprise. 400 `NOT_A_WEBSITE` when the application is
-			 * not a website. 400 `RESERVED_DOMAIN` for a Square Cloud domain, and 409
+			 * Standard, Pro and Enterprise. 400 `INVALID_DOMAIN` for a malformed or wildcard
+			 * domain, and 400 `NOT_A_WEBSITE` when the application is not a website. 400
+			 * `RESERVED_DOMAIN` for a Square Cloud domain, and 409
 			 * `DOMAIN_ALREADY_EXISTS` when another account uses the domain. 403
 			 * `LOAD_BALANCER_LIMIT_REACHED` when the domain is already on as many of your
-			 * applications as your plan allows.
+			 * applications as your plan allows. 403 `DOMAIN_NOT_VERIFIED` the first time your
+			 * account uses the domain: create the TXT record given in `message` at your DNS
+			 * provider, then make the same call again.
 			 *
 			 * @remarks Setting the same domain on several of your applications balances
-			 * traffic across them. See `apps.loadBalancers()`. You can claim up to 10
-			 * domains new to Square Cloud every 5 minutes and 50 a day, and make up to 30
+			 * traffic across them. See `apps.loadBalancers()`. You can add up to 10
+			 * domains new to your account every 5 minutes and 50 a day, and make up to 30
 			 * calls every 5 minutes in all.
 			 */
 			setDomain: (appId: string, domain: string) =>
@@ -1982,9 +1992,11 @@ const fromBase64 = (base64: string) => {
 
 const toBase64 = (bytes: Uint8Array) => {
 	let binary = "";
-	// Chunked: one spread of 10 MB would overflow the argument limit
+	// Chunked: 10 MB at once would overflow the argument limit. `apply` reads the typed
+	// array directly, about 4 times faster than a spread, which iterates it
 	for (let i = 0; i < bytes.length; i += 0x8000) {
-		binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+		const chunk = bytes.subarray(i, i + 0x8000) as unknown as number[];
+		binary += String.fromCharCode.apply(null, chunk);
 	}
 	return btoa(binary);
 };

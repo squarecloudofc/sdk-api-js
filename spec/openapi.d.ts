@@ -21,6 +21,8 @@ export interface paths {
          *
          *     The model has a built-in `web_search` it can trigger on its own for current or external information; searches run server-side and only the final answer is returned. You may also declare your own `tools` (OpenAI function-calling format): the model's calls to them come back as a standard `finish_reason: "tool_calls"` response, and you send the results back as `role: "tool"` messages.
          *
+         *     A request may carry up to 3 images (JPEG, PNG, WebP or GIF) as `image_url` parts of user messages, each a public https link or a base64 data URL of up to 2 MB. Images count as prompt tokens, up to about 1,000 each.
+         *
          *     Set `stream: true` for Server-Sent Events in the OpenAI `chat.completion.chunk` format, and `reasoning_effort` ("minimal" to "high") to let the model think before answering; thinking is off by default and its tokens count as completion tokens. Error responses use the OpenAI error shape (`{ error: { message, type, code } }`).
          */
         post: operations["createAiChatCompletion"];
@@ -275,7 +277,7 @@ export interface paths {
          * Get current Git deploy configuration
          * @description Returns the GitHub App repository linkage and the deploy webhook URL configured for the application. The response is cached per (owner, application) and refreshed whenever the Git configuration changes.
          *
-         *     The webhook URL is a deploy credential: it is returned whole only to a caller that may configure it: a session from the country, browser and system it signed in from, or a key with `apps:deploy` (or full access) and, on a workspace-shared application, the owner or a workspace Administrator. Anyone else gets it masked (`.../webhook/********`), which still tells that a webhook is configured.
+         *     The webhook URL is a deploy credential: it is returned whole only to a caller that may configure it: a confirmed dashboard session, or a key with `apps:deploy` (or full access) and, on a workspace-shared application, the owner or a workspace Administrator. Anyone else gets it masked (`.../webhook/********`), which still tells that a webhook is configured.
          *
          *     Requires the workspace Manager, Maintainer, or Administrator role (or ownership) when called against a workspace-shared application.
          */
@@ -367,7 +369,7 @@ export interface paths {
         head?: never;
         /**
          * Rename or move a file within an application
-         * @description Renames the file or folder at `path` to `to`. Both paths must be valid and distinct.
+         * @description Renames the file or folder at `path` to `to`. Both paths must be valid and distinct. Nothing is replaced: a `to` that already exists is refused (409 `DESTINATION_EXISTS`).
          *
          *     Requires the workspace Maintainer or Administrator role (or ownership) when called against a workspace-shared application. A Maintainer cannot move the restricted files (dotenv files and the manifest), give a file one of their names, nor move a folder that holds one or is too large to check (403 `PERMISSION_DENIED`).
          */
@@ -411,9 +413,10 @@ export interface paths {
          * Get the most recent application logs
          * @description Fetches the application's most recent stdout/stderr buffer — a short-lived snapshot, not a stream. stdout and stderr are returned concatenated in order, with no per-line distinction on this route. For continuous/live logs (and per-line stdout/stderr stream ids), open the realtime SSE endpoint (`GET /v2/apps/:appId/realtime`) instead of polling this route.
          *
-         *     **Rate limits** (exceeding either returns `429`):
+         *     **Rate limits** (exceeding any of them returns `429`):
          *     - **1 request per 5s** per (user, application).
          *     - **20 requests per 10s** per user across all applications, then a 30s cooldown — a burst cap so log polling cannot be fanned across many apps.
+         *     - **60 requests per 60s** per user across all applications, then a 30s cooldown.
          */
         get: operations["getAppLogsByAppId"];
         put?: never;
@@ -488,6 +491,8 @@ export interface paths {
          * @description Sets or removes the application's custom domain. Pass `custom: "@"` to remove the existing custom domain. Replacing an existing domain releases the previous one before attaching the new one, unless another application of the account still uses it.
          *
          *     Attaching is available only on Standard, Pro, and Enterprise plans, and only for a website (an application with a subdomain); removing needs neither. The new domain must be a fully qualified domain name of at most 253 characters (labels of at most 63) and cannot be a Square Cloud domain. The same account may attach one domain to multiple applications (load balancing): up to 2 applications on Standard, 5 on Pro, and 10 on Enterprise. A domain attached to another account is rejected.
+         *
+         *     The first time an account uses a domain, it proves the domain is its own: the call answers 403 `DOMAIN_NOT_VERIFIED` with the TXT `record` to create at the DNS provider, and the same call attaches the domain once that record is found. The record is always the same for the same account and domain. It is not asked while another application of the account already uses the domain.
          *
          *     Requires the workspace Administrator role (or ownership) when called against a workspace-shared application. Attaching a domain the account does not hold yet is rate limited to 10 per 5 minutes and 50 per day per user; adding an application to a load balancer of the account's own domain, re-sending the current domain or removing it does not count. Every call is limited to 30 per 5 minutes per account (the application owner's, shared by the workspace members).
          */
@@ -1105,12 +1110,12 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Receive a Git provider push webhook
-         * @description Public endpoint that receives a `push` event from a Git provider (typically GitHub). The webhook token in the URL path (`:webhook`) authenticates the call; no Authorization header is sent.
+         * Receive a Git provider push or release webhook
+         * @description Public endpoint that receives a `push` or `release` event from a Git provider (typically GitHub). A published release (`X-GitHub-Event: release`, `action: published`) deploys its tag; any other event (`ping`, `create`, `delete`...) is answered 202 and never deployed: a new branch deploys through its `push`. The webhook token in the URL path (`:webhook`) authenticates the call; no Authorization header is sent.
          *
          *     Accepts `application/json` only. The optional `branch` query parameter filters which branch triggers a deploy — if present and `body.ref` does not match `refs/heads/<branch>`, the request is accepted with 202 but no deploy is queued. Pushes of tags (or any ref outside `refs/heads/`) and branch deletions are also answered with 202 and never deployed, before the rate limit, so they cannot hold back a deploy that arrives right after them. The optional `restart` query parameter (`?restart=false`) skips the post-deploy application restart.
          *
-         *     Responses are `text/plain` and always say whether a deploy was queued; only the 429 of the 15-second deploy limit is the JSON error body. A 200 is sent only after the deploy job is stored: on a temporary failure the answer is 503 and the push must be redelivered. Rate limited to 1 deploy per 15 seconds per webhook token, and to 10 deliveries over 1 MB (or without Content-Length) a minute per webhook token whatever their outcome (a text 429 `RATE_LIMITED`, before the payload is read).
+         *     Responses are `text/plain` and always say whether a deploy was queued; only the 429 of the 15-second deploy limit is the JSON error body. A 200 is sent only after the deploy job is stored: on a temporary failure the answer is 503 and the push must be redelivered. Rate limited to 1 deploy per 15 seconds per webhook token, to 10 deliveries over 1 MB (or without Content-Length) a minute per webhook token whatever their outcome (a text 429 `RATE_LIMITED`, before the payload is read), and to 150 MB of payloads a minute across all the webhooks of the application owner's account, counted with the account's other large requests (a text 429 `RATE_LIMITED`, before the payload is parsed).
          */
         post: operations["postGitWebhookByWebhook"];
         delete?: never;
@@ -1244,7 +1249,9 @@ export interface paths {
         head?: never;
         /**
          * Update a workspace
-         * @description Updates the name and/or the icon of the workspace identified by `workspaceId`. Send at least one of `name` and `icon`. Only the owner can update it. The name must be 1-32 characters (letters with accents, numbers, space, hyphen, or underscore). The icon is `{ name, color }` from the closed lists, or `null` to clear it.
+         * @description Updates the name, the icon and/or the two-factor requirement of the workspace identified by `workspaceId`. Send at least one of `name`, `icon` and `require_2fa`. Only the owner can update it. The name must be 1-32 characters (letters with accents, numbers, space, hyphen, or underscore). The icon is `{ name, color }` from the closed lists, or `null` to clear it.
+         *
+         *     With `require_2fa` on, a member without two-factor authentication on their account gets `403 TWO_FACTOR_REQUIRED` on everything that goes through the workspace until they turn it on; the owner is never locked out. It only takes a dashboard session (not an API key), and turning it on needs two-factor authentication on the owner's own account.
          *
          *     Rate limited to 1 update every 10 seconds per user.
          */
@@ -1417,7 +1424,7 @@ export interface components {
          * @description Machine-readable error code. The list grows over time: treat a code you do not know as a generic failure of the HTTP status it came with.
          * @enum {string}
          */
-        ErrorCode: "ACCESS_DENIED" | "ACTION_FAILED" | "AI_DAILY_LIMIT_REACHED" | "AI_MAX_CONCURRENT_STREAMS" | "AI_NO_PLAN_LIMIT_REACHED" | "AI_UNAVAILABLE" | "AI_WEEKLY_LIMIT_REACHED" | "ANALYTICS_BUSY" | "APPLICATIONS_LIMIT_REACHED" | "APP_ALREADY_IN_WORKSPACE" | "APP_NOT_FOUND" | "BLOCKED_PATH" | "BRANCH_NOT_FOUND" | "CANNOT_EDIT_OWNER" | "CANNOT_INVITE_OWNER" | "CANNOT_LEAVE_OWNER" | "CANNOT_SET_SUBDOMAIN" | "CLUSTER_MAINTENANCE_TRY_LATER" | "CLUSTER_SELECTION_FAILED" | "CLUSTER_TIMEOUT" | "CLUSTER_UNAVAILABLE" | "COMMIT_FAILED" | "CONFLICTING_RESOURCES" | "CONTAINER_ALREADY_STARTED" | "CONTAINER_ALREADY_STOPPED" | "CONTAINER_INSUFFICIENT_DISK_SPACE" | "CONTAINER_NETWORK_CONFLICT" | "CONTAINER_NOT_FOUND" | "CONTAINER_TEMPORARILY_SUSPENDED" | "DAILY_RESTORES_LIMIT_REACHED" | "DAILY_SNAPSHOTS_LIMIT_REACHED" | "DATABASES_LIMIT_REACHED" | "DATABASE_ALREADY_IN_WORKSPACE" | "DATABASE_CREATION_FAILED" | "DATABASE_NOT_FOUND" | "DATABASE_NOT_RUNNING" | "DATABASE_UNAVAILABLE" | "DELETE_FAILED" | "DEPLOY_FAILED" | "DNS_FAILED" | "DOMAIN_ALREADY_EXISTS" | "EMPTY_RESPONSE" | "ENV_BUSY" | "ENV_CONTENT_TOO_LONG" | "ENV_FILE_UNPARSEABLE" | "ENV_NAME_TOO_LONG" | "EXPLORER_BUSY" | "EXPLORER_FAILED" | "EXPLORER_INVALID_INPUT" | "EXPLORER_NO_PRIMARY_KEY" | "EXPLORER_NOT_FOUND" | "EXPLORER_ROW_NOT_FOUND" | "EXPLORER_TIMEOUT" | "EXPLORER_UNSUPPORTED" | "FAILED_TO_FETCH" | "FILE_NOT_FOUND" | "FILE_TOO_LARGE" | "GIT_ALREADY_CONFIGURED" | "GIT_BRANCH_DELETED" | "GIT_NOT_CONFIGURED" | "GIT_REF_NOT_SUPPORTED" | "GITHUB_NOT_CONNECTED" | "INSUFFICIENT_MEMORY" | "INTERNAL_SERVER_ERROR" | "INVALID_ACCESS_TOKEN" | "INVALID_APP_IDS" | "INVALID_AUTORESTART" | "INVALID_BRANCH_LENGTH" | "INVALID_CODE" | "INVALID_CONTENT" | "INVALID_CONTENT_TYPE" | "INVALID_DATABASE_IDS" | "INVALID_DATABASE_TYPE" | "INVALID_DATABASE_VERSION" | "INVALID_DESCRIPTION" | "INVALID_DISPLAY_NAME" | "INVALID_DOMAIN" | "INVALID_ENCODING" | "INVALID_ENV_CONTENT" | "INVALID_EXPIRES_AT" | "INVALID_FILE" | "INVALID_FILENAME" | "INVALID_FILTER" | "INVALID_GROUP" | "INVALID_ICON" | "INVALID_ID" | "INVALID_INPUT" | "INVALID_JSON_BODY" | "INVALID_MEMORY" | "INVALID_NAME" | "INVALID_PARAMETERS" | "INVALID_PATH" | "INVALID_RESET_TYPE" | "INVALID_SCOPE" | "INVALID_SNAPSHOT_ID" | "INVALID_SUBDOMAIN" | "INVALID_TIME_RANGE" | "INVALID_VERSION_ID" | "KEEP_CALM" | "LOAD_BALANCER_LIMIT_REACHED" | "LOGS_UNAVAILABLE" | "MEMBERS_LIMIT_REACHED" | "MEMBER_ALREADY_ADDED" | "MEMBER_NOT_FOUND" | "MISSING_PARAMETERS" | "MISSING_REQUIRED_FIELDS" | "MISSING_SCOPE" | "NOT_A_WEBSITE" | "NO_CUSTOM_DOMAIN" | "NO_DOMAIN" | "NO_UPDATE_DATA" | "OUTBOUND_FAILED" | "OUTBOUND_UNAVAILABLE" | "PAYLOAD_TOO_LARGE" | "PERMISSION_DENIED" | "PURGE_CACHE_FAILED" | "RATE_LIMITED" | "READ_FAILED" | "REALTIME_MAX_CONNECTIONS" | "REALTIME_MAX_CONNECTIONS_APP" | "REAUTH_REQUIRED" | "RENAME_FAILED" | "REPOSITORY_BRANCH_ALREADY_CONFIGURED" | "REPOSITORY_NOT_AVAILABLE" | "REPOSITORY_NOT_FOUND" | "REPOSITORY_PERMISSION_REQUIRED" | "REQUEST_ABORTED" | "RESERVED_DOMAIN" | "RESET_FAILED" | "RESOURCE_NOT_ALLOWED" | "RESTORE_IN_PROGRESS" | "RESTORE_INTERRUPTED" | "RETROSPECTIVE_NOT_FOUND" | "ROUTE_NOT_FOUND" | "SAVE_FAILED" | "SCOPE_NOT_GRANTABLE" | "SNAPSHOT_CORRUPT" | "SNAPSHOT_DATABASE_MISMATCH" | "SNAPSHOT_FAILED" | "SNAPSHOT_IN_PROGRESS" | "SNAPSHOT_NOT_FOUND" | "SNAPSHOT_PROCESSING" | "SNAPSHOT_RESTORE_FAILED" | "SNAPSHOT_RESTORE_PROCESSING" | "SNAPSHOTS_UNAVAILABLE" | "STATIC_APP_ENV_NOT_SUPPORTED" | "SUBDOMAIN_REQUIRED" | "SUBDOMAIN_TAKEN" | "TOO_MANY_ENV_VARS" | "UNABLE_TO_FETCH_ANALYTICS" | "UNABLE_TO_FETCH_ERRORS" | "UNABLE_TO_FETCH_PERFORMANCE" | "UPGRADE_IN_PROGRESS" | "UPGRADE_REQUIRED" | "UPLOAD_ABORTED" | "UPLOAD_FAILED" | "VALIDATION_FAILED" | "VALIDATION_TIMEOUT" | "WORKSPACE_CREATION_FAILED" | "WORKSPACE_LIMIT_REACHED" | "WORKSPACE_NOT_FOUND" | "WRITE_FAILED" | "WRONG_HOST";
+        ErrorCode: "ACCESS_DENIED" | "ACTION_FAILED" | "AI_DAILY_LIMIT_REACHED" | "AI_MAX_CONCURRENT_STREAMS" | "AI_NO_PLAN_LIMIT_REACHED" | "AI_UNAVAILABLE" | "AI_WEEKLY_LIMIT_REACHED" | "ANALYTICS_BUSY" | "APPLICATIONS_LIMIT_REACHED" | "APP_ALREADY_IN_WORKSPACE" | "APP_NOT_FOUND" | "BLOCKED_PATH" | "BRANCH_NOT_FOUND" | "CANNOT_EDIT_OWNER" | "CANNOT_INVITE_OWNER" | "CANNOT_LEAVE_OWNER" | "CANNOT_SET_SUBDOMAIN" | "CLUSTER_MAINTENANCE_TRY_LATER" | "CLUSTER_SELECTION_FAILED" | "CLUSTER_TIMEOUT" | "CLUSTER_UNAVAILABLE" | "COMMIT_FAILED" | "CONFLICTING_RESOURCES" | "CONTAINER_ALREADY_STARTED" | "CONTAINER_ALREADY_STOPPED" | "CONTAINER_INSUFFICIENT_DISK_SPACE" | "CONTAINER_NETWORK_CONFLICT" | "CONTAINER_NOT_FOUND" | "CONTAINER_TEMPORARILY_SUSPENDED" | "DAILY_RESTORES_LIMIT_REACHED" | "DAILY_SNAPSHOTS_LIMIT_REACHED" | "DATABASES_LIMIT_REACHED" | "DATABASE_ALREADY_IN_WORKSPACE" | "DATABASE_CREATION_FAILED" | "DATABASE_NOT_FOUND" | "DATABASE_NOT_RUNNING" | "DATABASE_UNAVAILABLE" | "DELETE_FAILED" | "DEPLOY_FAILED" | "DESTINATION_EXISTS" | "DNS_FAILED" | "DOMAIN_ALREADY_EXISTS" | "DOMAIN_NOT_VERIFIED" | "EMPTY_RESPONSE" | "ENV_BUSY" | "ENV_CONTENT_TOO_LONG" | "ENV_FILE_UNPARSEABLE" | "ENV_NAME_TOO_LONG" | "EXPLORER_BUSY" | "EXPLORER_FAILED" | "EXPLORER_INVALID_INPUT" | "EXPLORER_NO_PRIMARY_KEY" | "EXPLORER_NOT_FOUND" | "EXPLORER_ROW_NOT_FOUND" | "EXPLORER_TIMEOUT" | "EXPLORER_UNSUPPORTED" | "FAILED_TO_FETCH" | "FILE_NOT_FOUND" | "FILE_TOO_LARGE" | "GIT_ALREADY_CONFIGURED" | "GIT_BRANCH_DELETED" | "GIT_NOT_CONFIGURED" | "GIT_REF_NOT_SUPPORTED" | "GITHUB_NOT_CONNECTED" | "INSUFFICIENT_MEMORY" | "INTERNAL_SERVER_ERROR" | "INVALID_ACCESS_TOKEN" | "INVALID_APP_IDS" | "INVALID_AUTORESTART" | "INVALID_BRANCH_LENGTH" | "INVALID_CODE" | "INVALID_CONTENT" | "INVALID_CONTENT_TYPE" | "INVALID_DATABASE_IDS" | "INVALID_DATABASE_TYPE" | "INVALID_DATABASE_VERSION" | "INVALID_DESCRIPTION" | "INVALID_DISPLAY_NAME" | "INVALID_DOMAIN" | "INVALID_ENCODING" | "INVALID_ENV_CONTENT" | "INVALID_EXPIRES_AT" | "INVALID_FILE" | "INVALID_FILENAME" | "INVALID_FILTER" | "INVALID_GROUP" | "INVALID_ICON" | "INVALID_ID" | "INVALID_INPUT" | "INVALID_JSON_BODY" | "INVALID_MEMORY" | "INVALID_NAME" | "INVALID_PARAMETERS" | "INVALID_PATH" | "INVALID_RESET_TYPE" | "INVALID_SCOPE" | "INVALID_SNAPSHOT_ID" | "INVALID_SUBDOMAIN" | "INVALID_TIME_RANGE" | "INVALID_VERSION_ID" | "KEEP_CALM" | "LOAD_BALANCER_LIMIT_REACHED" | "LOGS_UNAVAILABLE" | "MEMBERS_LIMIT_REACHED" | "MEMBER_ALREADY_ADDED" | "MEMBER_NOT_FOUND" | "MISSING_PARAMETERS" | "MISSING_REQUIRED_FIELDS" | "MISSING_SCOPE" | "NOT_A_WEBSITE" | "NO_CUSTOM_DOMAIN" | "NO_DOMAIN" | "NO_UPDATE_DATA" | "OUTBOUND_FAILED" | "OUTBOUND_UNAVAILABLE" | "PAYLOAD_TOO_LARGE" | "PERMISSION_DENIED" | "PURGE_CACHE_FAILED" | "RATE_LIMITED" | "READ_FAILED" | "REALTIME_MAX_CONNECTIONS" | "REALTIME_MAX_CONNECTIONS_APP" | "REAUTH_REQUIRED" | "RENAME_FAILED" | "REPOSITORY_BRANCH_ALREADY_CONFIGURED" | "REPOSITORY_NOT_AVAILABLE" | "REPOSITORY_NOT_FOUND" | "REPOSITORY_PERMISSION_REQUIRED" | "REQUEST_ABORTED" | "RESERVED_DOMAIN" | "RESET_FAILED" | "RESOURCE_NOT_ALLOWED" | "RESTORE_IN_PROGRESS" | "RESTORE_INTERRUPTED" | "ROUTE_NOT_FOUND" | "SAVE_FAILED" | "SCOPE_NOT_GRANTABLE" | "SNAPSHOT_CORRUPT" | "SNAPSHOT_DATABASE_MISMATCH" | "SNAPSHOT_FAILED" | "SNAPSHOT_IN_PROGRESS" | "SNAPSHOT_NOT_FOUND" | "SNAPSHOT_PROCESSING" | "SNAPSHOT_RESTORE_FAILED" | "SNAPSHOT_RESTORE_PROCESSING" | "SNAPSHOT_TOO_LARGE" | "SNAPSHOTS_UNAVAILABLE" | "STATIC_APP_ENV_NOT_SUPPORTED" | "SUBDOMAIN_REQUIRED" | "SUBDOMAIN_TAKEN" | "TOO_MANY_ENV_VARS" | "TWO_FACTOR_REQUIRED" | "UNABLE_TO_FETCH_ANALYTICS" | "UNABLE_TO_FETCH_ERRORS" | "UNABLE_TO_FETCH_PERFORMANCE" | "UPGRADE_IN_PROGRESS" | "UPGRADE_REQUIRED" | "UPLOAD_ABORTED" | "UPLOAD_FAILED" | "VALIDATION_FAILED" | "VALIDATION_TIMEOUT" | "WORKSPACE_CREATION_FAILED" | "WORKSPACE_LIMIT_REACHED" | "WORKSPACE_NOT_FOUND" | "WRITE_FAILED" | "WRONG_HOST";
         ErrorBody: {
             /** @constant */
             status: "error";
@@ -1680,6 +1687,8 @@ export interface components {
              * @description Last activity of the member. Only for the owner and active admins; null when unknown.
              */
             last_active_at?: string | null;
+            /** @description Whether the member has two-factor authentication on. Only for the owner, on `GET /v2/workspaces/{workspaceId}`. */
+            two_factor?: boolean;
         };
         Workspace: {
             /** @description Workspace identifier: a UUID v4 with hyphens stripped (32 hex chars). Older workspaces keep a 40-hex id. */
@@ -1699,6 +1708,13 @@ export interface components {
                 /** @enum {string} */
                 color?: "blue" | "violet" | "pink" | "red" | "orange" | "amber" | "green" | "teal";
             };
+            /** @description Whether members need two-factor authentication on their account to use the workspace. Absent when not required. */
+            require_2fa?: boolean;
+            /**
+             * @description Only on `GET /v2/workspaces`: the workspace requires two-factor authentication and the caller does not have it. `applications` and `databases` come empty; the caller is still a member and can leave.
+             * @enum {string}
+             */
+            locked?: "two_factor";
             /** Format: date-time */
             createdAt: string;
             /** @description What the owner's plan gives the members. Only on `GET /v2/workspaces/{workspaceId}`. */
@@ -2019,7 +2035,7 @@ export interface components {
                 "application/json": components["schemas"]["ErrorBody"];
             };
         };
-        /** @description `PERMISSION_DENIED` when the workspace member's role does not allow this operation; `MISSING_SCOPE` / `RESOURCE_NOT_ALLOWED` when the API key lacks the scope or does not cover the resource. */
+        /** @description `PERMISSION_DENIED` when the workspace member's role does not allow this operation; `TWO_FACTOR_REQUIRED` when the workspace requires two-factor authentication and the member does not have it; `MISSING_SCOPE` / `RESOURCE_NOT_ALLOWED` when the API key lacks the scope or does not cover the resource. */
         ForbiddenWorkspace: {
             headers: {
                 [name: string]: unknown;
@@ -2079,7 +2095,7 @@ export interface operations {
                 "application/json": {
                     /** @description Ignored; the response always reports `cubic`. */
                     model?: string;
-                    /** @description Chat history: objects with `role` (system | user | assistant | tool) and `content`, a string or an array of text parts (`[{ "type": "text", "text": "..." }]`, joined with a line break). Assistant messages may carry `tool_calls`; tool messages need `tool_call_id`. */
+                    /** @description Chat history: objects with `role` (system | user | assistant | tool) and `content`, a string or an array of text parts (`[{ "type": "text", "text": "..." }]`, joined with a line break). User messages also take `image_url` parts: at most 3 in the whole request, earlier messages included. A GIF is read by its first frame. Assistant messages may carry `tool_calls`; tool messages need `tool_call_id`. */
                     messages: {
                         /** @enum {string} */
                         role: "system" | "user" | "assistant" | "tool";
@@ -2088,12 +2104,26 @@ export interface operations {
                                 /** @constant */
                                 type: "text";
                                 text: string;
+                            } | {
+                                /** @constant */
+                                type: "image_url";
+                                image_url: {
+                                    /** @description A public https link, or `data:image/<jpeg|png|webp|gif>;base64,...` of up to 2 MB. */
+                                    url: string;
+                                };
                             },
-                            ...{
+                            ...({
                                 /** @constant */
                                 type: "text";
                                 text: string;
-                            }[]
+                            } | {
+                                /** @constant */
+                                type: "image_url";
+                                image_url: {
+                                    /** @description A public https link, or `data:image/<jpeg|png|webp|gif>;base64,...` of up to 2 MB. */
+                                    url: string;
+                                };
+                            })[]
                         ];
                         /** @description Required on role "tool" messages. */
                         tool_call_id?: string;
@@ -2197,7 +2227,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Malformed body (`invalid_json_body`, `invalid_messages`, `invalid_tools`, `invalid_tool_choice`, `invalid_temperature`, `invalid_max_tokens`, `invalid_stop`, `invalid_reasoning_effort`), unsupported feature (`multimodal_not_supported`: text only, as a string or text parts), the prompt exceeds your plan's context ceiling or the model window (`context_length_exceeded`), or the model backend rejected the tool-calling protocol (`invalid_request`). */
+            /** @description Malformed body (`invalid_json_body`, `invalid_messages`, `invalid_tools`, `invalid_tool_choice`, `invalid_temperature`, `invalid_max_tokens`, `invalid_stop`, `invalid_reasoning_effort`), an image that cannot be read (`invalid_image`) or more than 3 in the request (`too_many_images`), unsupported feature (`multimodal_not_supported`: audio and files), the prompt exceeds your plan's context ceiling or the model window (`context_length_exceeded`), or the model backend rejected the tool-calling protocol (`invalid_request`). */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -2206,9 +2236,9 @@ export interface operations {
                     /**
                      * @example {
                      *       "error": {
-                     *         "message": "This endpoint accepts plain text only. Image, audio and file content parts (image_url, input_audio, file) and the audio/modalities parameters are not supported: send each message's content as a string or as text parts.",
+                     *         "message": "A request carries at most 3 images, counting every message in it. Drop the images of older messages.",
                      *         "type": "invalid_request_error",
-                     *         "code": "multimodal_not_supported"
+                     *         "code": "too_many_images"
                      *       }
                      *     }
                      */
@@ -2802,7 +2832,7 @@ export interface operations {
                 };
             };
             401: components["responses"]["AccessDenied"];
-            403: components["responses"]["Forbidden"];
+            403: components["responses"]["ForbiddenWorkspace"];
             /** @description Application or workspace not found. */
             404: {
                 headers: {
@@ -2859,7 +2889,7 @@ export interface operations {
                 };
             };
             401: components["responses"]["AccessDenied"];
-            403: components["responses"]["Forbidden"];
+            403: components["responses"]["ForbiddenWorkspace"];
             404: components["responses"]["AppNotFound"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["InternalServerError"];
@@ -2976,7 +3006,7 @@ export interface operations {
                 };
             };
             401: components["responses"]["AccessDenied"];
-            /** @description A workspace Maintainer sent a restricted file on its own, or a zip holding nothing but restricted files. A workspace member whose role does not allow this gets `PERMISSION_DENIED`. An API key can also get `MISSING_SCOPE` (lacks this operation's scope) or `RESOURCE_NOT_ALLOWED` (restricted to other resources). */
+            /** @description A workspace Maintainer sent a restricted file on its own, or a zip holding nothing but restricted files. A workspace member whose role does not allow this gets `PERMISSION_DENIED`. One without two-factor authentication, in a workspace that requires it, gets `TWO_FACTOR_REQUIRED`. An API key can also get `MISSING_SCOPE` (lacks this operation's scope) or `RESOURCE_NOT_ALLOWED` (restricted to other resources). */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -3316,7 +3346,7 @@ export interface operations {
                 };
             };
             401: components["responses"]["AccessDenied"];
-            /** @description Configuring from another country, browser or system than the session signed in from (or, when those cannot be compared, a sign-in over 24 hours old): sign in again. Removing never asks. A workspace member whose role does not allow this gets `PERMISSION_DENIED`. An API key can also get `MISSING_SCOPE` (lacks this operation's scope) or `RESOURCE_NOT_ALLOWED` (restricted to other resources). */
+            /** @description Dashboard sessions only: the session needs to be confirmed, sign in again. Removing never asks. A workspace member whose role does not allow this gets `PERMISSION_DENIED`. One without two-factor authentication, in a workspace that requires it, gets `TWO_FACTOR_REQUIRED`. An API key can also get `MISSING_SCOPE` (lacks this operation's scope) or `RESOURCE_NOT_ALLOWED` (restricted to other resources). */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -3804,7 +3834,7 @@ export interface operations {
                 };
             };
             401: components["responses"]["AccessDenied"];
-            /** @description The path is inside a directory the file manager does not expose. A workspace member whose role does not allow this gets `PERMISSION_DENIED`. An API key can also get `MISSING_SCOPE` (lacks this operation's scope) or `RESOURCE_NOT_ALLOWED` (restricted to other resources). */
+            /** @description The path is inside a directory the file manager does not expose. A workspace member whose role does not allow this gets `PERMISSION_DENIED`. One without two-factor authentication, in a workspace that requires it, gets `TWO_FACTOR_REQUIRED`. An API key can also get `MISSING_SCOPE` (lacks this operation's scope) or `RESOURCE_NOT_ALLOWED` (restricted to other resources). */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -3897,7 +3927,7 @@ export interface operations {
                 };
             };
             401: components["responses"]["AccessDenied"];
-            /** @description The write was blocked by the workspace's permission settings. A workspace member whose role does not allow this gets `PERMISSION_DENIED`. An API key can also get `MISSING_SCOPE` (lacks this operation's scope) or `RESOURCE_NOT_ALLOWED` (restricted to other resources). */
+            /** @description The write was blocked by the workspace's permission settings. A workspace member whose role does not allow this gets `PERMISSION_DENIED`. One without two-factor authentication, in a workspace that requires it, gets `TWO_FACTOR_REQUIRED`. An API key can also get `MISSING_SCOPE` (lacks this operation's scope) or `RESOURCE_NOT_ALLOWED` (restricted to other resources). */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -4052,6 +4082,21 @@ export interface operations {
             401: components["responses"]["AccessDenied"];
             403: components["responses"]["ForbiddenWorkspace"];
             404: components["responses"]["AppNotFound"];
+            /** @description Something already exists at `to`; nothing was renamed. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "status": "error",
+                     *       "code": "DESTINATION_EXISTS"
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
             413: components["responses"]["PayloadTooLarge"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["InternalServerError"];
@@ -4189,7 +4234,7 @@ export interface operations {
                 };
             };
             401: components["responses"]["AccessDenied"];
-            403: components["responses"]["Forbidden"];
+            403: components["responses"]["ForbiddenWorkspace"];
             /** @description Logs could not be returned (application offline, not deployed yet, or a transient error). */
             404: {
                 headers: {
@@ -4282,7 +4327,7 @@ export interface operations {
                 };
             };
             401: components["responses"]["AccessDenied"];
-            403: components["responses"]["Forbidden"];
+            403: components["responses"]["ForbiddenWorkspace"];
             404: components["responses"]["AppNotFound"];
             429: components["responses"]["RateLimitedSpecific"];
             500: components["responses"]["InternalServerError"];
@@ -4487,7 +4532,7 @@ export interface operations {
                 };
             };
             401: components["responses"]["AccessDenied"];
-            403: components["responses"]["Forbidden"];
+            403: components["responses"]["ForbiddenWorkspace"];
             404: components["responses"]["AppNotFound"];
             /** @description Cache miss rate limit exceeded (20 per 60s per owner, shared across the four network analytics endpoints). */
             429: {
@@ -4583,7 +4628,7 @@ export interface operations {
                 };
             };
             401: components["responses"]["AccessDenied"];
-            /** @description Attaching a domain on a plan that does not include custom domains, or the plan's load-balancer limit for this domain was reached. A workspace member whose role does not allow this gets `PERMISSION_DENIED`. An API key can also get `MISSING_SCOPE` (lacks this operation's scope) or `RESOURCE_NOT_ALLOWED` (restricted to other resources). */
+            /** @description The domain is new to the account and its TXT `record` was not found, the plan does not include custom domains, or the plan's load-balancer limit for this domain was reached. A workspace member whose role does not allow this gets `PERMISSION_DENIED`. One without two-factor authentication, in a workspace that requires it, gets `TWO_FACTOR_REQUIRED`. An API key can also get `MISSING_SCOPE` (lacks this operation's scope) or `RESOURCE_NOT_ALLOWED` (restricted to other resources). */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -4812,7 +4857,7 @@ export interface operations {
                 };
             };
             401: components["responses"]["AccessDenied"];
-            403: components["responses"]["Forbidden"];
+            403: components["responses"]["ForbiddenWorkspace"];
             404: components["responses"]["AppNotFound"];
             /** @description Cache miss rate limit exceeded (20 per 60s per owner, shared across the four network analytics endpoints). */
             429: {
@@ -4966,7 +5011,7 @@ export interface operations {
                 };
             };
             401: components["responses"]["AccessDenied"];
-            /** @description The active plan does not include analytics logs. Upgrade to Pro or Enterprise. An API key can also get `MISSING_SCOPE` (lacks this operation's scope) or `RESOURCE_NOT_ALLOWED` (restricted to other resources). */
+            /** @description The active plan does not include analytics logs. Upgrade to Pro or Enterprise. One without two-factor authentication, in a workspace that requires it, gets `TWO_FACTOR_REQUIRED`. An API key can also get `MISSING_SCOPE` (lacks this operation's scope) or `RESOURCE_NOT_ALLOWED` (restricted to other resources). */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -5349,7 +5394,7 @@ export interface operations {
                 };
             };
             401: components["responses"]["AccessDenied"];
-            /** @description The active plan does not include performance analytics. Upgrade to Pro or Enterprise. An API key can also get `MISSING_SCOPE` (lacks this operation's scope) or `RESOURCE_NOT_ALLOWED` (restricted to other resources). */
+            /** @description The active plan does not include performance analytics. Upgrade to Pro or Enterprise. One without two-factor authentication, in a workspace that requires it, gets `TWO_FACTOR_REQUIRED`. An API key can also get `MISSING_SCOPE` (lacks this operation's scope) or `RESOURCE_NOT_ALLOWED` (restricted to other resources). */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -5518,7 +5563,7 @@ export interface operations {
                 };
             };
             401: components["responses"]["AccessDenied"];
-            403: components["responses"]["Forbidden"];
+            403: components["responses"]["ForbiddenWorkspace"];
             404: components["responses"]["AppNotFound"];
             /** @description The user already has 5 concurrent realtime connections open (`REALTIME_MAX_CONNECTIONS`), or the application already has 30 across all users (`REALTIME_MAX_CONNECTIONS_APP`). */
             429: {
@@ -6019,7 +6064,7 @@ export interface operations {
                 };
             };
             401: components["responses"]["AccessDenied"];
-            403: components["responses"]["Forbidden"];
+            403: components["responses"]["ForbiddenWorkspace"];
             /** @description Application or workspace not found. */
             404: {
                 headers: {
@@ -6113,7 +6158,7 @@ export interface operations {
                      * @enum {string}
                      */
                     type: "mongo" | "mysql" | "redis" | "postgres";
-                    /** @description Version supported for the chosen type. Accepts the full version key or a major/minor prefix (e.g. "8"). */
+                    /** @description Version of the chosen type: the full version key or a major/minor prefix (e.g. "8"). Any other version creates the latest. */
                     version: string;
                 };
             };
@@ -6252,7 +6297,7 @@ export interface operations {
                 };
             };
             401: components["responses"]["AccessDenied"];
-            403: components["responses"]["Forbidden"];
+            403: components["responses"]["ForbiddenWorkspace"];
             /** @description Database or workspace not found. */
             404: {
                 headers: {
@@ -6308,7 +6353,7 @@ export interface operations {
                 };
             };
             401: components["responses"]["AccessDenied"];
-            403: components["responses"]["Forbidden"];
+            403: components["responses"]["ForbiddenWorkspace"];
             /** @description The database does not exist or is not owned by the caller. */
             404: {
                 headers: {
@@ -6458,7 +6503,7 @@ export interface operations {
             };
             413: components["responses"]["PayloadTooLarge"];
             429: components["responses"]["RateLimitedSpecific"];
-            /** @description The memory update could not be applied or confirmed. Retrying with the same `ram` settles it; until then the account counts the larger of the two sizes. */
+            /** @description The memory update could not be applied or confirmed. Retrying with the same `ram` after about 3 minutes settles it; until then the account counts the larger of the two sizes. */
             500: {
                 headers: {
                     [name: string]: unknown;
@@ -6706,7 +6751,7 @@ export interface operations {
                 };
             };
             401: components["responses"]["AccessDenied"];
-            403: components["responses"]["Forbidden"];
+            403: components["responses"]["ForbiddenWorkspace"];
             /** @description The database does not exist or is not owned by the caller. */
             404: {
                 headers: {
@@ -7183,7 +7228,7 @@ export interface operations {
                 };
             };
             401: components["responses"]["AccessDenied"];
-            403: components["responses"]["Forbidden"];
+            403: components["responses"]["ForbiddenWorkspace"];
             /** @description Database or workspace not found. */
             404: {
                 headers: {
@@ -7300,12 +7345,19 @@ export interface operations {
                             type?: string;
                         };
                     };
-                    /** @description `refs/heads/<branch>` for push events. Any other ref (a tag) is not deployed. */
-                    ref: string;
+                    /** @description `refs/heads/<branch>` for push events (required there). Any other ref (a tag) is not deployed. */
+                    ref?: string;
                     /** @description Commit SHA after the push; all zeros when it deletes the branch. */
                     after?: string;
                     /** @description `true` when the push deletes the ref; nothing is deployed. */
                     deleted?: boolean;
+                    /** @description Release events: only `published` deploys. */
+                    action?: string;
+                    /** @description Release events: the tag deployed and the branch it was made from (checked against `branch`). */
+                    release?: {
+                        tag_name?: string;
+                        target_commitish?: string;
+                    };
                 } & {
                     [key: string]: unknown;
                 };
@@ -7318,11 +7370,10 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    /** @example Deploy queued: commit 1a2b3c4 of 'main' will be deployed shortly. */
                     "text/plain": string;
                 };
             };
-            /** @description Received but not queued, and the 15-second rate limit is not spent: the pushed branch does not match the webhook's `branch`, the push is for a tag or another non-branch ref (`GIT_REF_NOT_SUPPORTED`), or it deletes a branch (`GIT_BRANCH_DELETED`). The code, when present, leads the text. */
+            /** @description Received but not queued, and the 15-second rate limit is not spent: the `X-GitHub-Event` is neither `push` nor `release` (`ping`, `create`, `delete`...), a release event is not `published`, the pushed branch (or the release's `target_commitish`) does not match the webhook's `branch`, the push is for a tag or another non-branch ref (`GIT_REF_NOT_SUPPORTED`), or it deletes a branch (`GIT_BRANCH_DELETED`). The code, when present, leads the text. */
             202: {
                 headers: {
                     [name: string]: unknown;
@@ -7993,6 +8044,8 @@ export interface operations {
                         /** @enum {string} */
                         color: "blue" | "violet" | "pink" | "red" | "orange" | "amber" | "green" | "teal";
                     } | null;
+                    /** @description Whether members need two-factor authentication. Dashboard session only. */
+                    require_2fa?: boolean;
                 };
             };
         };
@@ -8012,7 +8065,8 @@ export interface operations {
                      *         "icon": {
                      *           "name": "rocket",
                      *           "color": "teal"
-                     *         }
+                     *         },
+                     *         "require_2fa": false
                      *       }
                      *     }
                      */
@@ -8026,11 +8080,12 @@ export interface operations {
                                 name?: string;
                                 color?: string;
                             };
+                            require_2fa?: boolean;
                         };
                     };
                 };
             };
-            /** @description The `workspaceId`, `name` or `icon` is malformed, or neither `name` nor `icon` was sent. */
+            /** @description The `workspaceId`, `name`, `icon` or `require_2fa` is malformed, or nothing to change was sent. */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -8040,18 +8095,12 @@ export interface operations {
                 };
             };
             401: components["responses"]["AccessDenied"];
-            /** @description The API key is restricted to a set of resources that does not cover this workspace. An API key can also get `MISSING_SCOPE` (lacks this operation's scope) or `RESOURCE_NOT_ALLOWED` (restricted to other resources). */
+            /** @description The API key is restricted to a set of resources that does not cover this workspace, an API key sent `require_2fa`, or it was turned on without two-factor authentication on the owner's own account. An API key can also get `MISSING_SCOPE` (lacks this operation's scope) or `RESOURCE_NOT_ALLOWED` (restricted to other resources). */
             403: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    /**
-                     * @example {
-                     *       "status": "error",
-                     *       "code": "RESOURCE_NOT_ALLOWED"
-                     *     }
-                     */
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
@@ -8493,7 +8542,7 @@ export interface operations {
                 };
             };
             401: components["responses"]["AccessDenied"];
-            /** @description The API key does not cover every application in the workspace, or does not hold the scopes the requested role would grant. With a session, another country, browser or system than the sign-in (or, when those cannot be compared, a sign-in over 24 hours old): sign in again. An API key can also get `MISSING_SCOPE` (lacks this operation's scope) or `RESOURCE_NOT_ALLOWED` (restricted to other resources). */
+            /** @description The API key does not cover every application in the workspace, or does not hold the scopes the requested role would grant. Dashboard sessions only: the session needs to be confirmed, sign in again (`REAUTH_REQUIRED`). An API key can also get `MISSING_SCOPE` (lacks this operation's scope) or `RESOURCE_NOT_ALLOWED` (restricted to other resources). */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -8660,7 +8709,7 @@ export interface operations {
                 };
             };
             401: components["responses"]["AccessDenied"];
-            /** @description The API key does not cover every application in the workspace, or does not hold the scopes the requested role would grant, or the scopes of the role of a member whose deadline it extends (`SCOPE_NOT_GRANTABLE`). With a session, a role that grants the member something new (not a downgrade), or a later deadline or none, from another country, browser or system than the sign-in (or, when those cannot be compared, a sign-in over 24 hours old): sign in again. An API key can also get `MISSING_SCOPE` (lacks this operation's scope) or `RESOURCE_NOT_ALLOWED` (restricted to other resources). */
+            /** @description The API key does not cover every application in the workspace, or does not hold the scopes the requested role would grant, or the scopes of the role of a member whose deadline it extends (`SCOPE_NOT_GRANTABLE`). Dashboard sessions only: to grant a role with something new (not a downgrade), a later deadline or none, the session needs to be confirmed, sign in again (`REAUTH_REQUIRED`). A member without two-factor authentication, in a workspace that requires it: `TWO_FACTOR_REQUIRED`. An API key can also get `MISSING_SCOPE` (lacks this operation's scope) or `RESOURCE_NOT_ALLOWED` (restricted to other resources). */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -8798,7 +8847,21 @@ export interface operations {
                 };
             };
             401: components["responses"]["AccessDenied"];
-            403: components["responses"]["Forbidden"];
+            /** @description The workspace requires two-factor authentication and the caller, a member, does not have it. An API key can also get `MISSING_SCOPE` (lacks this operation's scope) or `RESOURCE_NOT_ALLOWED` (restricted to other resources). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "status": "error",
+                     *       "code": "TWO_FACTOR_REQUIRED"
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
             /** @description The workspace does not exist or the caller is not a member. */
             404: {
                 headers: {

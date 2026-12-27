@@ -118,7 +118,13 @@ const cases: Record<string, Case> = {
 				model: "x",
 				messages: [
 					{ role: "system", content: "Be brief." },
-					{ role: "user", content: [{ type: "text", text: "hi" }] },
+					{
+						role: "user",
+						content: [
+							{ type: "text", text: "hi" },
+							{ type: "image_url", image_url: { url: "https://x.dev/a.png" } },
+						],
+					},
 				],
 				max_completion_tokens: 5,
 				max_tokens: 5,
@@ -524,7 +530,13 @@ const bodies: Record<string, unknown> = {
 		model: "x",
 		messages: [
 			{ role: "system", content: "Be brief." },
-			{ role: "user", content: [{ type: "text", text: "hi" }] },
+			{
+				role: "user",
+				content: [
+					{ type: "text", text: "hi" },
+					{ type: "image_url", image_url: { url: "https://x.dev/a.png" } },
+				],
+			},
 		],
 		max_completion_tokens: 5,
 		max_tokens: 5,
@@ -567,6 +579,7 @@ function fitsSchema(schema: Json, value: Json): boolean {
 	if (schema.oneOf)
 		return schema.oneOf.filter((s: Json) => fitsSchema(s, value)).length === 1;
 	if (schema.enum && !schema.enum.includes(value)) return false;
+	if (schema.const !== undefined && value !== schema.const) return false;
 	if (schema.minimum !== undefined && value < schema.minimum) return false;
 	if (schema.maximum !== undefined && value > schema.maximum) return false;
 	switch (schema.type) {
@@ -726,7 +739,7 @@ test("every public operation matches the pinned spec and decodes its 2xx example
 	const relevant = operations
 		.map((o) => o.key)
 		.filter((key) => !NOT_FOR_SDKS.includes(key));
-	assert.equal(spec.info.version, "14.82.8");
+	assert.equal(spec.info.version, "14.127.2");
 	assert.equal(relevant.length, 74);
 	assert.deepEqual([...covered].sort(), relevant.sort());
 });
@@ -759,7 +772,7 @@ test("every documented 4xx/5xx example rejects with its (status, code)", async (
 			});
 		}
 	}
-	assert.equal(count, 815, "documented error examples");
+	assert.equal(count, 871, "documented error examples");
 });
 
 test("snapshot create: a 200 with an empty response is not pending", async () => {
@@ -783,7 +796,7 @@ test("ErrorCode names every code of the spec's ErrorCode enum", () => {
 	// Listed in the enum, but only an internal (non-public) route sends them
 	const internal = ["SUBDOMAIN_TAKEN", "DEPLOY_FAILED"];
 	const codes = spec.components.schemas.ErrorCode.enum as string[];
-	assert.equal(codes.length, 163, "codes in the pinned ErrorCode enum");
+	assert.equal(codes.length, 166, "codes in the pinned ErrorCode enum");
 	const missing = codes.filter(
 		(code) => !internal.includes(code) && !source.includes(`| "${code}"`),
 	);
@@ -791,7 +804,11 @@ test("ErrorCode names every code of the spec's ErrorCode enum", () => {
 	for (const code of internal) assert.ok(!source.includes(`"${code}"`), code);
 	assert.ok(!source.includes('"APIKEY_EXPIRED"'), "APIKEY_EXPIRED was removed");
 	// The API stopped sending these: they stay, deprecated, so callers keep compiling
-	for (const code of ["UPLOAD_BUSY", "STORAGE_UPLOAD_FAILED"]) {
+	for (const code of [
+		"RETROSPECTIVE_NOT_FOUND",
+		"UPLOAD_BUSY",
+		"STORAGE_UPLOAD_FAILED",
+	]) {
 		assert.ok(!codes.includes(code), `${code} left the enum`);
 		assert.match(
 			source,
@@ -1030,9 +1047,11 @@ fits<Req<"/v2/databases/{databaseId}", "patch">>(spec_<DatabaseUpdate>());
 fits<Req<"/v2/workspaces/members", "post">["group"]>(spec_<WorkspaceGroup>());
 // Every request the spec allows is one the SDK can send
 fits<DecisionRequest>(spec_<Omit<Req<"/v2/ai/decisions", "post">, "model">>());
+// `require_2fa` takes a dashboard session, never an API key: the SDK leaves it out
 fits<WorkspaceUpdate>(
 	spec_<Omit<Req<"/v2/workspaces", "patch">, "workspaceId">>(),
 );
-matches<WorkspaceUpdate, Omit<Req<"/v2/workspaces", "patch">, "workspaceId">>(
-	true,
-);
+matches<
+	WorkspaceUpdate,
+	Omit<Req<"/v2/workspaces", "patch">, "workspaceId" | "require_2fa">
+>(true);

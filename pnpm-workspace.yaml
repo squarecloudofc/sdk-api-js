@@ -1,2 +1,6 @@
 overrides:
   'shell-quote': '^1.11.0'
+# tsdown ships instructions for AI agents, which nothing here uses
+permissions:
+  tsdown:
+    skills: false
